@@ -3916,4 +3916,41 @@ for rf_rate, label in [(0.0, "near-zero rates"), (0.05, "5% rates")]:
     trap: `Attributing the full gap between portfolio and benchmark return to the manager's stock selection (good or bad) without first backing out the cash sleeve's own return -- in a near-zero-rate, rising-market year this can make a manager with genuinely benchmark-matching stock picks look like a clear underperformer purely because of a liquidity buffer that was never meant to generate alpha.`,
     followUp: `If the manager argues the cash buffer is necessary for daily redemption liquidity, not a market-timing bet, how would you design a fairer performance benchmark than the fully-invested equity index? (Blend the same cash weight into the benchmark itself -- compare against 92% equity index plus 8% in a cash-equivalent instrument at the prevailing risk-free rate, so the comparison isolates stock-selection skill from the structural cash requirement rather than penalizing the manager for holding liquidity the mandate actually requires.)`,
   },
+  {
+    id: "qr-analytics-20261129-sortino-vs-sharpe-downside-deviation",
+    module: "analytics",
+    title: "Sortino ratio uses only downside deviation in the denominator -- it can rank two strategies differently than Sharpe does",
+    difficulty: "warmup",
+    question: `Two strategies have identical Sharpe ratios. Strategy A's return distribution is roughly symmetric; Strategy B has frequent small gains and rare large losses (negative skew). Does the Sortino ratio also rank them as equal, and why or why not?`,
+    thinking: `Sharpe ratio's denominator is total standard deviation, which penalizes upside and downside volatility equally -- a big positive surprise hurts a Sharpe ratio exactly as much as an equally-sized negative one, even though no investor actually minds the big positive surprise. Sortino ratio replaces that denominator with downside deviation, computed only from returns below some target (often zero or the risk-free rate), so it only penalizes the volatility investors actually dislike. For Strategy A with a roughly symmetric distribution, downside deviation is close to half of total deviation in a predictable way, so Sortino and Sharpe tend to rank it similarly to other symmetric strategies. For Strategy B with negative skew (frequent small gains, rare large losses), most of the total variance is concentrated on the downside, so downside deviation captures a larger SHARE of the total variance than it would for a symmetric distribution -- Sortino penalizes B relatively more than Sharpe would suggest from the Sharpe number alone, surfacing exactly the tail risk that an equal Sharpe ratio was hiding. Two strategies with identical Sharpe ratios can have very different Sortino ratios once skew differs between them.`,
+    answer: `No -- Sharpe treats upside and downside volatility identically, so two strategies can share a Sharpe ratio despite very different return shapes. Sortino uses only downside deviation, so Strategy B's negative skew (rare large losses concentrating more of its total variance on the downside) gets penalized more heavily by Sortino than its Sharpe ratio would suggest, while Strategy A's roughly symmetric distribution keeps Sortino and Sharpe more in line with each other. Matching Sharpe ratios do not imply matching Sortino ratios once skew differs.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+
+# Strategy A: roughly symmetric returns
+returns_a = rng.normal(0.0005, 0.01, 2000)
+
+# Strategy B: frequent small gains, rare large losses (negative skew),
+# constructed to have roughly the same mean and total std as A
+gains = rng.normal(0.0009, 0.006, 1960)
+losses = rng.normal(-0.03, 0.01, 40)
+returns_b = np.concatenate([gains, losses])
+rng.shuffle(returns_b)
+
+def sharpe(r):
+    return r.mean() / r.std()
+
+def sortino(r, target=0.0):
+    downside = r[r < target]
+    downside_dev = np.sqrt((downside ** 2).mean()) if len(downside) else 0.0
+    return r.mean() / downside_dev
+
+print("Sharpe  A vs B:", round(sharpe(returns_a), 3), round(sharpe(returns_b), 3))
+print("Sortino A vs B:", round(sortino(returns_a), 3), round(sortino(returns_b), 3))
+# Sharpe ratios land close together by construction; Sortino penalizes B's
+# negative skew far more, since its variance is concentrated on the downside`,
+    trap: `Treating Sortino as strictly "better" than Sharpe and switching metrics entirely -- Sortino has its own blind spot, since it ignores upside volatility completely, which can make a strategy with huge, erratic upside swings (but little downside) look deceptively smooth; the two metrics answer different questions and are more useful read together than as a replacement for one another.`,
+    followUp: `What target return should the downside deviation be computed relative to -- zero, the risk-free rate, or something else? (Depends on what you're asking: zero downside deviation measures variability of outright losses; using the risk-free rate (or a required minimum return / MAR) measures variability of returns that fail to clear a specific hurdle, which is the more decision-relevant choice when the real question is "how risky is it relative to what I actually need this strategy to deliver," not just "how often does it lose money.")`,
+  },
 ];

@@ -3913,4 +3913,35 @@ print(pd.DataFrame({
     trap: `"Fixing" this by raising the flat slippage rate uniformly (say from 5bps to 15bps) to be more conservative overall -- that overstates cost on the large majority of ordinary days while still understating it on the rare, extreme squeeze days that actually matter most for a short book's tail risk, smoothing away the exact asymmetry that needed modeling.`,
     followUp: `Would this same asymmetry apply to a long-only strategy buying into a stock that's crashing, or is it specific to shorts and squeezes? (The same liquidity-crisis logic applies, just mirrored -- a long-only strategy forced to sell into a crash faces the same kind of adverse, liquidity-starved execution, so the fix generalizes to "slippage should scale with how extreme and one-sided the move is," not to shorts specifically.)`,
   },
+  {
+    id: "qr-backtest-20261129-same-bar-signal-lookahead-vectorized-pnl",
+    module: "backtest",
+    title: "Multiplying today's signal by today's own return in a vectorized backtest trades on a return the signal hasn't actually seen yet",
+    difficulty: "warmup",
+    question: `Your vectorized backtest computes strategy_returns = signal * daily_returns, where signal[t] is built entirely from data available at the close of day t, and daily_returns[t] is the close-to-close return realized ON day t. What's wrong with this line, and how do you fix it?`,
+    thinking: `signal[t] is only known once day t's close has printed -- so the earliest you could actually ACT on it is the next bar, day t+1. But daily_returns[t] is the return realized FROM day t-1's close TO day t's close, which already happened before signal[t] even existed. Multiplying them together means the backtest is crediting the strategy with a return that occurred before the information used to generate the trade was available -- a one-bar look-ahead baked directly into the P&L formula itself, not in the signal construction. The fix is to shift the signal forward by one period before multiplying, so the position held during day t's return is whatever the signal said AT THE END of day t-1: strategy_returns = signal.shift(1) * daily_returns. This is one of the most common and easiest-to-miss backtest bugs precisely because the line of code looks completely natural -- "signal times return" reads correctly in English even though the timestamps underneath don't actually line up.`,
+    answer: `signal[t] uses information only available at day t's close, but daily_returns[t] is the return realized ending at day t's close -- multiplying them credits the strategy with a return that happened before the signal existed. Fix it by shifting the signal forward one bar before multiplying: strategy_returns = signal.shift(1) * daily_returns, so the position applied to day t's return is whatever the signal said as of the END of day t-1, the earliest it could actually have been traded on.`,
+    python: `import pandas as pd
+
+dates = pd.date_range("2024-01-01", periods=5, freq="D")
+signal = pd.Series([1, 1, -1, -1, 1], index=dates)        # known at each day's close
+daily_returns = pd.Series([0.01, -0.02, 0.015, -0.01, 0.02], index=dates)
+
+# WRONG: signal[t] paired with daily_returns[t] -- look-ahead, signal[t]
+# didn't exist yet when day t's return was realized
+leaky_strategy_returns = signal * daily_returns
+
+# CORRECT: lag the signal one bar so day t's return is paired with what
+# was knowable at the END of day t-1, the earliest actionable moment
+honest_strategy_returns = signal.shift(1) * daily_returns
+
+print(pd.DataFrame({
+    "signal": signal,
+    "daily_return": daily_returns,
+    "leaky_pnl": leaky_strategy_returns,
+    "honest_pnl": honest_strategy_returns,   # first value is NaN -- no position yet
+}))`,
+    trap: `Checking this by eyeballing whether total cumulative P&L "looks reasonable" -- a one-bar look-ahead on a trending or autocorrelated signal often makes the backtest look BETTER (smoother, higher Sharpe), not obviously broken, since the strategy keeps getting lucky one bar early, which is exactly why this bug survives casual review and needs to be checked directly in the code, not inferred from how good the results look.`,
+    followUp: `If you also have transaction costs that depend on a trade happening (comparing today's position to yesterday's), do those need to be computed from the lagged signal or the raw signal? (From the lagged (shifted) signal, i.e. the actual position being held -- the point of the shift is that it represents the position you really trade into and hold through day t's return, so position changes, and therefore the costs they trigger, should be measured on that same lagged series, not on the raw, not-yet-actionable signal.)`,
+  },
 ];

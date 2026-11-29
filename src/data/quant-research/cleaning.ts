@@ -3984,4 +3984,35 @@ print(raw[["date", "close", "adj_close_correct", "adj_close_wrong"]])
     trap: `Trusting a vendor column literally named "dividend_date" to mean ex-date without checking -- vendors are inconsistent about which of declaration, ex, record, or pay date they populate there, and the field name alone doesn't tell you.`,
     followUp: `If a vendor's adjustment is off by one day in this way across thousands of dividend events in your history, would it show up as a big, obvious error, or something you'd only catch by specifically reconciling against a second source? (Something you'd only catch by reconciling -- each individual event's error is a tiny, temporary one or two cents in one or two rows, invisible in aggregate statistics, and only shows up as a consistent small discrepancy when you diff two independently-adjusted series against each other.)`,
   },
+  {
+    id: "qr-cleaning-20261129-ticker-symbol-recycling-after-delisting",
+    module: "cleaning",
+    title: "A ticker symbol delisted and later reassigned to an unrelated company silently splices two companies' histories together",
+    difficulty: "core",
+    question: `You're building a 15-year price history keyed by ticker symbol. For one row in your universe, "ABCD" has a clean price series the whole period with no obvious gaps or breaks. Your PM flags that the fundamentals around year 8 look like they belong to a totally different business. What likely happened, and how do you guard against it?`,
+    thinking: `Ticker symbols get recycled. When a company delists -- through bankruptcy, acquisition, or just moving exchanges -- its old ticker eventually becomes available again, and exchanges do reassign it to a new, completely unrelated listing. If your data pipeline keys purely on the ticker string without also checking a stable identifier (CUSIP, ISIN, or a vendor's permanent security ID like a PERMNO or FIGI), a naive join across time silently concatenates company A's early history with company B's later history under one "ABCD" row, with no NaN gap or obvious break to tip you off -- prices might even look continuous if both stocks happened to be in a similar range. This is more insidious than a plain data gap because nothing in the price series itself looks wrong; you only catch it by cross-checking against a source that carries company identity (name, sector, CIK) alongside the ticker, or by using a permanent entity identifier as the actual join key and treating ticker as a mutable, date-stamped attribute of that identifier instead of the key itself.`,
+    answer: `Ticker symbols get recycled after a delisting, so "ABCD" in year 8 can be a different company than "ABCD" in year 1, with no gap in the price series to flag it. The fix is to never key historical data on the raw ticker string alone -- join and store by a permanent identifier (CUSIP, ISIN, PERMNO, FIGI) and treat ticker as a time-stamped, mutable attribute of that identifier, re-derived per date rather than relied on as a stable key.`,
+    python: `import pandas as pd
+
+# naive: keyed purely on ticker string across the whole history
+raw = pd.DataFrame({
+    "date": pd.date_range("2016-01-01", periods=6, freq="3YS"),
+    "ticker": ["ABCD"] * 6,
+    "permanent_id": ["PERM-1001", "PERM-1001", "PERM-1001",
+                      "PERM-2050", "PERM-2050", "PERM-2050"],  # ticker reused after year 8
+    "close": [50.0, 55.0, 48.0, 52.0, 60.0, 65.0],
+})
+
+# grouping by ticker treats this as one continuous 15-year history -- wrong
+by_ticker = raw.groupby("ticker")["close"].count()
+
+# grouping by the permanent identifier correctly splits it into two distinct
+# companies that happened to share a ticker string at different times
+by_permanent_id = raw.groupby("permanent_id")["close"].count()
+
+print("rows per ticker:      ", by_ticker.to_dict())        # {"ABCD": 6} -- looks like one series
+print("rows per permanent id:", by_permanent_id.to_dict())  # correctly 2 distinct entities`,
+    trap: `Assuming a clean, gap-free price series is proof that the identity-join was safe -- symbol recycling produces no gap at all in the price data itself; the discontinuity only shows up in fundamentals, sector classification, or shares outstanding, which is exactly why it has to be caught by cross-referencing identity, not by eyeballing price continuity.`,
+    followUp: `Would the same failure mode happen with CUSIPs, or are they immune to this kind of reuse? (CUSIPs are far more durable than tickers but aren't perfectly immune -- a CUSIP can be reassigned after certain corporate reorganizations, so the safest practice is to use a vendor's dedicated permanent entity identifier, like a PERMNO or a FIGI, specifically designed never to be recycled, rather than leaning on CUSIP alone as if it were guaranteed unique forever.)`,
+  },
 ];

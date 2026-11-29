@@ -3787,4 +3787,37 @@ print(mtd_pnl.loc["2024-01-30":"2024-02-02"])
     trap: `Building the reset key by hand with df.index.to_period("M") or a (year, month) tuple works too, but it's easy to get subtly wrong across a year boundary (December to January) if you only group on month number and forget to also group on year -- pd.Grouper(freq="ME") never has that bug because it operates on the actual timestamp, not an extracted component.`,
     followUp: `How would you adapt this to a "quarter-to-date" reset instead -- is it just a different freq string, or does fiscal-year-end matter here too? (Just a different freq string for a calendar-quarter reset, e.g. freq="QE" -- but if the business tracks a non-calendar fiscal year, you'd need an anchored quarterly offset tied to the fiscal year-end month, the same anchored-offset idea used elsewhere in this module for non-calendar fiscal years.)`,
   },
+  {
+    id: "qr-calendars-20261129-half-day-early-close-sessions",
+    module: "calendars",
+    title: "Early-close half-trading-days (day before Thanksgiving, July 3rd) break a naive full-session business-day calendar",
+    difficulty: "hard",
+    question: `Your intraday VWAP feature assumes a standard 9:30am-4:00pm session and normalizes volume by "minutes elapsed in the session so far." On the day after Thanksgiving, the feature looks badly miscalibrated in the afternoon. What's going on, and how do you fix it?`,
+    thinking: `US equity markets close early (typically 1:00pm) on a handful of days a year -- the day after Thanksgiving, and often July 3rd and Christmas Eve when they fall on a weekday. A calendar library like pandas_market_calendars or exchange_calendars knows about these explicitly; a hand-rolled calendar that only tracks full holidays (market fully closed) will treat these as ordinary full-length sessions, so "minutes elapsed" keeps counting past the actual 1:00pm close as if 2:30pm were still mid-afternoon on a normal day, when in fact trading has already ended and volume for the rest of the window is simply zero or absent. The fix is to pull session open/close times from a calendar that models early closes as first-class events, not just binary open/closed days, and compute elapsed-fraction-of-session relative to that day's actual scheduled close, not a hardcoded 4:00pm. This matters most for anything normalized by time-within-session -- VWAP windows, intraday z-scores, participation-rate targets -- since all of them implicitly assume a full session length unless told otherwise.`,
+    answer: `Markets close early (often 1:00pm) on a handful of known days, like the day after Thanksgiving. A calendar that only tracks full holidays treats these as full 6.5-hour sessions, so time-elapsed-based normalization keeps running past the actual close. Fix it by sourcing session open/close times from a calendar library that models early closes explicitly (pandas_market_calendars / exchange_calendars), and computing elapsed fraction relative to that day's real scheduled close, not a hardcoded end time.`,
+    python: `import pandas as pd
+
+# naive model: every session is 9:30-16:00, full 390 minutes
+naive_session_minutes = 390
+
+# the day after Thanksgiving actually closes at 13:00 -- only 210 minutes
+actual_close_minutes = {
+    "2024-11-29": 210,   # early close, 9:30-13:00
+}
+
+session_date = "2024-11-29"
+elapsed_minutes = 240   # a timestamp at 13:30 that day
+
+naive_fraction = elapsed_minutes / naive_session_minutes
+# this treats 13:30 as still mid-session -- but the exchange has been closed since 13:00
+
+true_session_len = actual_close_minutes.get(session_date, naive_session_minutes)
+# cap elapsed time at the true session length; nothing trades after the real close
+true_fraction = min(elapsed_minutes, true_session_len) / true_session_len
+
+print("naive fraction-of-session:", round(naive_fraction, 3))   # understates how "late" it is
+print("true fraction-of-session: ", round(true_fraction, 3))    # correctly reads as 100% done`,
+    trap: `Hardcoding the known early-close dates (Thanksgiving Friday, etc.) as a one-off patch for the current year instead of sourcing them from a maintained exchange calendar -- the list isn't fixed (it depends on which weekday July 3rd and Christmas Eve fall on each year), so a hardcoded list quietly goes stale every January.`,
+    followUp: `Would this same bug affect a feature normalized by trading volume instead of elapsed time, like "percent of average daily volume traded so far"? (Yes, in the opposite direction -- a half-day's average daily volume is itself lower than a full day's, so comparing an early-close day's partial volume against a full-day ADV baseline would understate participation; the fix is the same idea, use the early-close day's own expected volume profile, not a generic full-session one.)`,
+  },
 ];

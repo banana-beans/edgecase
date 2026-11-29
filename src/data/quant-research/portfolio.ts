@@ -3919,4 +3919,40 @@ print("total uninvested leftover cash:", round(leftover_cash, 2))
     trap: `Assuming this problem only matters for retail-sized accounts -- it resurfaces at any account size for whichever positions happen to be small relative to a high share price, which is exactly the position type a long tail of a diversified book tends to contain.`,
     followUp: `If your broker (or a fractional-share product) does allow fractional shares, does that eliminate this problem entirely, or just shrink it? (Shrinks it, doesn't eliminate it -- most fractional-share venues still round to some minimum increment such as a hundredth of a share or a minimum dollar amount, and some instruments, like certain derivatives or thinly-traded names, may not support fractional execution at all, so the same relative-error logic still applies at a smaller scale.)`,
   },
+  {
+    id: "qr-portfolio-20261129-covariance-shrinkage-ledoit-wolf",
+    module: "portfolio",
+    title: "Shrinking a noisy sample covariance matrix toward a structured target before handing it to a mean-variance optimizer",
+    difficulty: "hard",
+    question: `You have 5 years of daily returns (about 1,250 observations) for a universe of 2,000 stocks, and you want a covariance matrix for a mean-variance optimizer. Why is the raw sample covariance matrix a bad idea here, and what's the standard fix?`,
+    thinking: `The sample covariance matrix needs roughly as many independent observations as there are assets to be well-estimated, and ideally several times more; with 2,000 assets and only 1,250 observations, you have fewer observations than assets, which means the sample covariance matrix is singular (not invertible) or numerically unstable even where it is technically invertible. An optimizer handed this matrix doesn't just get mildly wrong numbers, it tends to produce extreme, concentrated weights on whatever combination of assets happened to look (spuriously, from noise) most attractive in-sample, because the optimizer is implicitly trusting every entry of a very noisy matrix as if it were precisely estimated. Shrinkage estimators like Ledoit-Wolf address this by blending the noisy sample covariance matrix with a simpler, lower-variance structured target (like a constant-correlation matrix, or a single-factor model) -- the shrinkage intensity is chosen to minimize expected estimation error, and the result trades a small amount of bias (toward the simple structure) for a large reduction in variance (noise), which is usually a very good trade when the sample size is small relative to the number of assets.`,
+    answer: `With more assets than observations, the sample covariance matrix is singular or near-singular and dominated by estimation noise -- an optimizer fed it chases spurious in-sample relationships and produces extreme, unstable weights. The standard fix is shrinkage (Ledoit-Wolf): blend the noisy sample covariance with a simpler, lower-variance structured target (constant correlation, or a factor model), choosing the blend weight to minimize expected estimation error. It trades a little bias for a large reduction in variance, which is the right trade when observations are scarce relative to the number of assets.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+n_obs, n_assets = 150, 200   # fewer observations than assets, as in the prompt (scaled down)
+returns = rng.normal(0, 0.01, size=(n_obs, n_assets))
+
+sample_cov = np.cov(returns, rowvar=False)
+eigenvalues = np.linalg.eigvalsh(sample_cov)
+print("smallest eigenvalue of sample cov:", eigenvalues.min())
+# near zero (or negative due to floating point) -- confirms near-singularity
+
+# Ledoit-Wolf-style shrinkage: blend toward a constant-correlation target
+# built from each asset's own variance and the AVERAGE pairwise correlation
+variances = np.diag(sample_cov)
+avg_corr = 0.15   # illustrative; a real implementation estimates this from data
+std_outer = np.sqrt(np.outer(variances, variances))
+constant_corr_target = avg_corr * std_outer
+np.fill_diagonal(constant_corr_target, variances)   # keep true variances on the diagonal
+
+shrinkage_intensity = 0.4   # illustrative; Ledoit-Wolf derives this analytically
+shrunk_cov = shrinkage_intensity * constant_corr_target + (1 - shrinkage_intensity) * sample_cov
+
+shrunk_eigenvalues = np.linalg.eigvalsh(shrunk_cov)
+print("smallest eigenvalue of shrunk cov:", shrunk_eigenvalues.min())
+# comfortably positive -- shrinkage restores a well-conditioned matrix`,
+    trap: `Reaching for shrinkage only after the optimizer visibly breaks (produces absurd weights or errors out) -- a near-singular covariance matrix can also produce weights that look merely "aggressive" rather than obviously broken, quietly driving excessive concentration and turnover for a long time before anyone traces it back to the covariance estimate itself.`,
+    followUp: `Does shrinkage toward a constant-correlation target make sense for every asset universe, or would a different target be more appropriate for some? (A single-factor or multi-factor model target (shrinking toward covariance implied by common factors like market beta and sector) is often more appropriate than a flat constant-correlation target for an equity universe with well-known factor structure, since it encodes genuine structural information about why assets co-move rather than assuming one uniform correlation across completely different sectors.)`,
+  },
 ];

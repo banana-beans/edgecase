@@ -3991,4 +3991,34 @@ print(matching_between.tolist())   # [-1.0, 0.0, 1.5] -- matches strict`,
     trap: `Swapping in .between(lo, hi) as a readability improvement over chained strict inequalities without checking that its default inclusive="both" silently changes which boundary rows survive the filter.`,
     followUp: `Does .between() evaluate any faster than the chained comparison for a huge Series, or is it purely a readability convenience? (Purely readability -- internally it still computes the same two elementwise comparisons and ANDs them; vectorized either way, so there's no performance difference, only clarity.)`,
   },
+  {
+    id: "qr-data-20261129-groupby-agg-transform-apply-shapes",
+    module: "data",
+    title: "groupby().agg() vs .transform() vs .apply() -- same groupby, three different output shapes",
+    difficulty: "core",
+    question: `You're computing, for each stock in a panel, that stock's demeaned daily return within its sector (subtract the sector's mean return from each stock's return, same day). A teammate suggests df.groupby("sector")["ret"].agg("mean") and then subtracting. Why doesn't that work directly, and what should you use instead?`,
+    thinking: `The key distinction is output shape. agg() collapses each group down to one row per group -- exactly what you want for a summary statistic, but it can't be subtracted elementwise from the original DataFrame because its index is now the group keys (one row per sector), not the original row index (one row per stock-day). transform() is the one built for this: it applies a function per group but broadcasts the result back out to the original index, one value per original row, so groupby("sector")["ret"].transform("mean") gives you, on every row, that row's own sector's mean -- directly subtractable from the original column. apply() is the general-purpose escape hatch: it can return a scalar, a Series, or a DataFrame per group, and pandas tries to infer how to stitch the results back together, which is flexible but slower and occasionally surprising about the resulting shape. For a vectorized per-group broadcast like this, transform() is the right tool; reach for apply() only when the per-group logic can't be expressed as a transform or aggregation.`,
+    answer: `agg() returns one row per group, so its result can't align back against the original per-row index for a subtraction. transform() runs the same per-group computation but broadcasts the result back to the original shape, one value per row -- so groupby("sector")["ret"].transform("mean") gives every stock-day its own sector's mean, ready to subtract directly. Use apply() only when the per-group logic genuinely can't be expressed as an aggregation or transform.`,
+    python: `import pandas as pd
+
+df = pd.DataFrame({
+    "sector": ["tech", "tech", "tech", "energy", "energy"],
+    "ticker": ["AAPL", "MSFT", "GOOG", "XOM", "CVX"],
+    "ret": [0.02, 0.01, 0.03, -0.01, 0.00],
+})
+
+# agg() collapses to one row per group -- index is now sector labels,
+# can't subtract this directly from df["ret"] (shape mismatch)
+sector_mean_agg = df.groupby("sector")["ret"].agg("mean")
+print(sector_mean_agg)   # 2 rows: tech, energy
+
+# transform() runs the same computation but broadcasts back to the
+# original index -- one value per row, aligned for elementwise subtraction
+sector_mean_bcast = df.groupby("sector")["ret"].transform("mean")
+df["demeaned_ret"] = df["ret"] - sector_mean_bcast
+
+print(df[["sector", "ticker", "ret", "demeaned_ret"]])`,
+    trap: `Trying to subtract the agg() result directly from the original column (df["ret"] - df.groupby("sector")["ret"].agg("mean")) -- pandas will try to align on index/sector labels and either raise or silently produce NaNs everywhere, since the aggregated result's index is the group keys, not the original row index.`,
+    followUp: `If you need the per-group mean AND a separate per-group rank in the same pass, would you call transform() twice, or is there a more efficient way? (You can call transform() once per statistic needed -- each call is its own group-by pass internally, so two different per-group broadcasts, like mean and rank, generally do mean two transform() calls; there's no single call that returns multiple differently-shaped broadcasts at once, though you can chain assignment of both onto the DataFrame in sequence.)`,
+  },
 ];

@@ -4101,4 +4101,42 @@ print("expanding beta at day 1200: ", round(betas[1200], 3))
     trap: `Assuming the leak is fixed because the trading RULE (enter when z-score crosses a threshold) only uses trailing data -- a rule can be perfectly trailing-only while one of its upstream static inputs, like a hedge ratio or a correlation threshold, was estimated with the whole sample.`,
     followUp: `If re-estimating the hedge ratio on every rolling window makes the spread and its z-score noisier and less obviously profitable, is that evidence the new backtest is wrong, or evidence the original one was leaking? (Evidence the original was leaking -- a noisier, less obviously profitable result from a correctly-specified point-in-time backtest is the expected, honest outcome; a cleaner result from the full-sample version was partly an artifact of using information that wasn't actually available at trade time.)`,
   },
+  {
+    id: "qr-pit-20261129-confirmed-vs-estimated-earnings-date-leakage",
+    module: "pit",
+    title: "A vendor's earnings-calendar history shows the CONFIRMED announcement date, not the ESTIMATED date that was actually knowable before the company confirmed it",
+    difficulty: "hard",
+    question: `You're building a pre-earnings-drift feature that enters a position n days before a company's earnings announcement, using a vendor's earnings calendar table. The backtest looks great. What's a common point-in-time flaw with this setup, specifically around the announcement date field itself?`,
+    thinking: `Earnings dates aren't fixed years in advance -- most companies only confirm the exact date a few weeks (sometimes just days) before reporting; before that, data vendors carry an ESTIMATED date based on the prior year's pattern, which frequently shifts. If the vendor's historical table has been overwritten in place to show the final CONFIRMED date for every past quarter, your backtest is trading as if it always knew the exact, now-confirmed date well in advance -- when in live trading, on that same day n periods before the actual confirmed date, you'd only have had the vendor's earlier, less precise ESTIMATE, which could easily have pointed to a different date entirely. This is the same point-in-time discipline issue as other PIT bugs in this module, but it's easy to miss specifically here because "earnings date" feels like a fixed, knowable fact about a company rather than a forecast that updates over time -- the mistake is treating a field that behaves like a revised time series (estimated, then confirmed) as if it were a static attribute.`,
+    answer: `Earnings dates are often only ESTIMATES until a company confirms them a few weeks out; a vendor's historical table frequently stores the final confirmed date for all past quarters, overwritten in place. A backtest that reads "days until earnings" from that field is unknowingly using information -- the exact confirmed date -- that wasn't actually available that far in advance live. The fix is to snapshot the vendor's as-of-that-date estimate (or an append-only log of date revisions) rather than reading the latest, fully-confirmed value.`,
+    python: `import pandas as pd
+
+# vendor's table AS STORED TODAY: shows the final confirmed earnings date
+# for every historical quarter, as if it had always been known
+earnings_confirmed_table = pd.DataFrame({
+    "quarter": ["Q1", "Q2", "Q3"],
+    "confirmed_date": pd.to_datetime(["2024-04-25", "2024-07-26", "2024-10-24"]),
+})
+
+# what a vendor's as-of-the-day feed actually showed 30 days before each
+# quarter's eventual confirmed date -- still just an estimate, often off
+# by several days from what later got confirmed
+estimated_30d_prior = pd.to_datetime(["2024-04-22", "2024-07-30", "2024-10-18"])
+
+naive_days_to_earnings = (earnings_confirmed_table["confirmed_date"]
+                           - pd.Timestamp("2024-04-01")).dt.days
+# this uses the FINAL confirmed date even on a day when only the earlier,
+# less accurate estimate was actually knowable
+
+print(pd.DataFrame({
+    "quarter": earnings_confirmed_table["quarter"],
+    "confirmed_date": earnings_confirmed_table["confirmed_date"].dt.date,
+    "estimate_knowable_30d_prior": estimated_30d_prior.date,
+}))
+# the gap between the two columns is exactly the point-in-time leak --
+# a feature keyed off "confirmed_date" alone can't reconstruct what was
+# actually knowable on any given historical day`,
+    trap: `Assuming this only matters for a tiny handful of outlier companies that reschedule earnings dramatically -- estimate-to-confirmed drift of a few days is routine and widespread across most names, so a "days until earnings" feature built on the confirmed field is systematically, not occasionally, leaking a few days of foresight across the whole universe.`,
+    followUp: `How would you build this feature correctly without an append-only log of date revisions already on hand? (Approximate it conservatively using the prior year's confirmed date plus a buffer, since that's closer to what a live estimate would have looked like, and treat the feature's precision as inherently noisier than the confirmed-date version -- the honest, degraded version is the correct benchmark, not a reason to fall back to the leaky one.)`,
+  },
 ];

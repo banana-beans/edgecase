@@ -4144,4 +4144,38 @@ print("actual gap:                  ", round(arithmetic_mean_daily - geometric_m
     trap: `Annualizing the arithmetic daily mean by multiplying by 252 and presenting that as "annual return" -- that number describes the average single day, scaled up, not what a dollar invested on day one would actually be worth on day 252; only compounding the actual daily returns (or using the geometric mean) answers the realized-wealth question.`,
     followUp: `Does this gap mean high-volatility strategies are inherently worse investments than their arithmetic average return suggests, or is there a case where embracing the extra volatility is still worth it? (It means the REPORTED arithmetic average overstates realized growth for any volatile strategy, which is a reporting and comparison issue, not necessarily an investment-quality verdict -- a strategy can still be worth holding despite a wide arithmetic-geometric gap if its geometric mean return, the honest number, still clears your hurdle rate.)`,
   },
+  {
+    id: "qr-stats-20261129-multiple-testing-bonferroni-fdr-signal-search",
+    module: "stats",
+    title: "Testing 200 candidate signals at a 5% significance threshold guarantees you'll find 'significant' ones even if none of them work",
+    difficulty: "hard",
+    question: `Your team backtests 200 candidate features against forward returns and keeps anything with a t-stat corresponding to p < 0.05. Fifteen come back significant. Should you be excited?`,
+    thinking: `Under the null hypothesis that none of the 200 features actually have any real predictive power, a 5% significance threshold is, by construction, expected to flag about 5% of them as "significant" purely by chance -- that's 10 out of 200 false positives expected from noise alone, with 15 observed being well within normal sampling variation around that expectation. Testing many hypotheses at a per-test threshold without correction inflates the overall false-positive rate across the whole batch (the family-wise error rate), which is exactly the multiple-testing problem. Bonferroni correction (divide alpha by the number of tests, or equivalently multiply each p-value by the number of tests before comparing to the original threshold) is the simplest fix but very conservative, especially with many correlated tests. The more commonly used fix in large-scale signal search is a false discovery rate procedure like Benjamini-Hochberg, which controls the expected proportion of false positives AMONG the features you call significant, rather than the probability of ANY false positive at all -- a less conservative, more practically useful bar when you're searching over hundreds of candidates and expect some real signal to exist among them.`,
+    answer: `At a 5% threshold tested on 200 independent features with zero real signal, you'd expect about 10 false positives from pure chance -- 15 is not obviously more than noise. Multiple testing inflates the overall false-positive rate across the batch, so raw per-test p-values aren't the right bar. Apply a correction: Bonferroni (divide alpha by the number of tests) is simple but conservative; Benjamini-Hochberg controls the false discovery rate among what you call significant, which is the more commonly used, less conservative choice for large-scale signal search.`,
+    python: `import numpy as np
+
+n_tests = 200
+raw_p_values = np.sort(np.random.default_rng(0).uniform(0, 1, n_tests))
+alpha = 0.05
+
+# naive: count anything with p < 0.05, ignoring that 200 tests were run
+naive_significant = (raw_p_values < alpha).sum()
+
+# Bonferroni: much stricter per-test threshold, controls ANY false positive
+bonferroni_threshold = alpha / n_tests
+bonferroni_significant = (raw_p_values < bonferroni_threshold).sum()
+
+# Benjamini-Hochberg: find the largest k where p(k) <= (k/n_tests) * alpha,
+# controls the FALSE DISCOVERY RATE among flagged features, not zero-FP
+ranks = np.arange(1, n_tests + 1)
+bh_cutoff_line = (ranks / n_tests) * alpha
+below_line = raw_p_values <= bh_cutoff_line
+bh_k = below_line.nonzero()[0].max() + 1 if below_line.any() else 0
+
+print("naive count (p < 0.05):      ", naive_significant)
+print("Bonferroni-significant count:", bonferroni_significant)
+print("Benjamini-Hochberg count:    ", bh_k)`,
+    trap: `Running the 200 tests, finding nothing survives Bonferroni, and then re-running the search on a slightly different universe or lookback window "to check" -- that's just multiple testing one level up, and repeating the whole search until something clears the bar reproduces the exact same inflated false-positive problem at the level of searches rather than individual tests.`,
+    followUp: `If 15 of the 200 features are highly correlated with each other (several variations on the same underlying idea), does that make the multiple-testing problem better or worse than if all 200 were independent? (Somewhat better for the raw false-positive count, since correlated tests aren't 200 fully independent chances to get a false positive -- but it also means a correction built assuming independence, like a naive Bonferroni, is overly conservative in that case; a procedure that accounts for the correlation structure, or at minimum deduplicating highly similar features before testing, gives a more honest picture.)`,
+  },
 ];

@@ -4066,4 +4066,34 @@ print((market_cap_as_reported - market_cap_true).round(0))
     trap: `Checking "does market cap move sensibly day to day" by eyeballing a chart -- a stale-denominator overstatement looks perfectly smooth and plausible on every single day except the one filing date where it corrects, which is easy to wave off as "just a data refresh" rather than diagnose as weeks of systematically wrong feature values.`,
     followUp: `Would this bias be worse for small caps or large caps, and why? (Worse for small caps -- a buyback is a much larger percentage of a small company's share count on average, and small caps file and get covered less frequently and with more vendor lag, so the stale-denominator window tends to be both proportionally bigger and open longer.)`,
   },
+  {
+    id: "qr-features-20261129-winsorize-before-vs-after-zscore",
+    module: "features",
+    title: "Winsorizing a feature after z-scoring it doesn't undo the damage one extreme outlier already did to the mean and standard deviation",
+    difficulty: "core",
+    question: `You z-score a cross-sectional feature, notice a few resulting z-scores are absurdly large (one name sits at z=40), and clip the z-scores to [-3, 3] to fix it. Your lead says you fixed the symptom, not the cause. What did they mean?`,
+    thinking: `Z-scoring computes (x - mean) / std using the mean and std of the WHOLE cross-section, including whatever outlier is about to blow up. One extreme value (a data error, a thin-liquidity name with a crazy raw ratio, a newly-listed company with a tiny denominator) can drag the mean and inflate the std enough to compress every OTHER name's z-score toward zero -- the outlier doesn't just get a huge z-score itself, it distorts the scale everyone else is measured on. Clipping the z-scores afterward caps that one extreme value's own score, but it does nothing to undo the fact that the mean and std used to compute every other name's z-score were already computed including that outlier. The correct order is to winsorize (or otherwise cap/remove) the RAW feature first, then compute mean and std on the cleaned data, then z-score. Winsorizing after z-scoring treats the symptom (one ugly number) while leaving the underlying scale that every other number was measured against still contaminated.`,
+    answer: `Z-scoring uses the cross-section's own mean and std, so one extreme raw value inflates the std and distorts everyone else's z-score, not just its own. Clipping the z-score afterward only caps that one value's final number -- it doesn't recompute the mean and std that every other name's z-score was based on. Winsorize the raw feature first, then compute mean/std and z-score on the cleaned data, so the scale itself isn't contaminated by the outlier.`,
+    python: `import pandas as pd
+
+raw = pd.Series([1.0, 1.2, 0.9, 1.1, 1.05, 500.0], name="raw_feature")  # one bad outlier
+
+# wrong order: z-score first (mean/std already contaminated), clip second
+z_first = (raw - raw.mean()) / raw.std()
+z_first_clipped = z_first.clip(-3, 3)
+
+# correct order: winsorize the raw feature first (cap at 1st/99th pct of the
+# clean-ish range here, a 5-value median-based cap for this toy example),
+# THEN compute mean/std on the cleaned series
+cap = raw.median() * 3   # simple illustrative cap; real pipelines use percentiles
+raw_winsorized = raw.clip(upper=cap)
+z_correct = (raw_winsorized - raw_winsorized.mean()) / raw_winsorized.std()
+
+print("wrong-order z-scores:  ", z_first_clipped.round(2).tolist())
+print("correct-order z-scores:", z_correct.round(2).tolist())
+# the five legitimate values get visibly different, more sensible z-scores
+# once the outlier is removed BEFORE the mean/std are computed`,
+    trap: `Believing that clipping the final z-scores to a fixed band like [-3, 3] is equivalent to winsorizing -- it bounds the output range but leaves the mean and standard deviation used to compute every score still skewed by the raw outlier, so the other 99% of names get subtly wrong z-scores even though none of them individually look suspicious.`,
+    followUp: `Should you winsorize using fixed percentiles (say 1st/99th) every day, or a threshold that adapts to that day's cross-section? (Generally percentile-based and recomputed each day/cross-section, since a fixed absolute threshold doesn't adapt to the feature's typical scale changing over time or across different universes -- a percentile cutoff automatically rescales with whatever that day's distribution actually looks like.)`,
+  },
 ];
