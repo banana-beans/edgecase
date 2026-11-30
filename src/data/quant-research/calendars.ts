@@ -3820,4 +3820,37 @@ print("true fraction-of-session: ", round(true_fraction, 3))    # correctly read
     trap: `Hardcoding the known early-close dates (Thanksgiving Friday, etc.) as a one-off patch for the current year instead of sourcing them from a maintained exchange calendar -- the list isn't fixed (it depends on which weekday July 3rd and Christmas Eve fall on each year), so a hardcoded list quietly goes stale every January.`,
     followUp: `Would this same bug affect a feature normalized by trading volume instead of elapsed time, like "percent of average daily volume traded so far"? (Yes, in the opposite direction -- a half-day's average daily volume is itself lower than a full day's, so comparing an early-close day's partial volume against a full-day ADV baseline would understate participation; the fix is the same idea, use the early-close day's own expected volume profile, not a generic full-session one.)`,
   },
+  {
+    id: "qr-calendars-20261130-abstractholidaycalendar-observance-rules",
+    module: "calendars",
+    title: "Building a reusable exchange holiday calendar with AbstractHolidayCalendar, instead of a hardcoded date list",
+    difficulty: "core",
+    question: `You've been maintaining a Python list of NYSE holiday dates by hand, copy-pasted a few years at a time. Your interviewer asks: how would you build this so it doesn't need a human to keep extending it every December?`,
+    thinking: `A hardcoded list of specific dates is really encoding a set of RULES (Thanksgiving is the fourth Thursday of November, Memorial Day is the last Monday of May, New Year's Day observed the next business day if it falls on a Sunday) as one-off literal values, which throws away the rule and forces someone to re-derive and re-type it every single year. pandas.tseries.holiday gives you the primitive to encode the rule once: a Holiday object takes a month/day or a day-of-week offset (like a Thursday-of-the-fourth-week rule via DateOffset(weekday=TH(4))) plus an optional observance function (like nearest_workday, which handles the "falls on a weekend, observe the nearest weekday" logic), and an AbstractHolidayCalendar subclass bundles a list of these Holiday rules into one reusable, self-renewing calendar object. The payoff is that this calendar correctly generates 2027's, 2030's, and 2050's holidays without anyone touching the code -- the rule, not a memorized date, is what's correct forever.`,
+    answer: `Encode the RULES, not the dates, using pandas.tseries.holiday: subclass AbstractHolidayCalendar and give it a list of Holiday objects, each defined by a month/day or a weekday-offset rule (e.g. the fourth Thursday of November for Thanksgiving) plus an observance function like nearest_workday for weekend-adjusted holidays (New Year's Day). Once built, calling holidays() for any future year -- 2030, 2050 -- generates correct dates automatically, with zero yearly maintenance, because the calendar recomputes from the rule instead of a memorized list.`,
+    python: `from pandas.tseries.holiday import (
+    AbstractHolidayCalendar, Holiday, nearest_workday, USMemorialDay, USLaborDay, USThanksgivingDay,
+)
+from pandas.tseries.offsets import DateOffset
+from dateutil.relativedelta import MO, TH
+
+
+class SimplifiedNYSECalendar(AbstractHolidayCalendar):
+    rules = [
+        Holiday("New Year's Day", month=1, day=1, observance=nearest_workday),
+        USMemorialDay,     # pandas ships this one: last Monday in May
+        Holiday("Juneteenth", month=6, day=19, observance=nearest_workday),
+        USLaborDay,         # first Monday in September
+        USThanksgivingDay,  # fourth Thursday in November
+        Holiday("Christmas Day", month=12, day=25, observance=nearest_workday),
+    ]
+
+cal = SimplifiedNYSECalendar()
+holidays_2030 = cal.holidays(start="2030-01-01", end="2030-12-31")
+print(holidays_2030)
+# correctly resolves Thanksgiving, Memorial Day, etc. for 2030 -- a year
+# nobody has typed a literal date for -- because the RULE is what's stored`,
+    trap: `Assuming a hand-built AbstractHolidayCalendar is a substitute for a real exchange calendar library (like pandas_market_calendars) in production -- it's great for encoding a small set of well-known federal-style holidays, but a real exchange has one-off closures (a day of mourning, a weather closure, a special early close) that no rule-based calendar predicts; a maintained, actively-updated calendar source is still the right call for anything trading-critical.`,
+    followUp: `How would you encode a holiday that's observed differently depending on which day of the week it falls on -- say, observed on Monday if it falls on Saturday, but on Friday if it falls on Sunday? (Write a custom observance function instead of using a built-in one like nearest_workday -- an observance function just takes a date and returns the adjusted date, so any asymmetric weekend-shift rule can be expressed as a plain Python function with an if/else on the date's weekday.)`,
+  },
 ];

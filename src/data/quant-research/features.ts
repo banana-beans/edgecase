@@ -4096,4 +4096,29 @@ print("correct-order z-scores:", z_correct.round(2).tolist())
     trap: `Believing that clipping the final z-scores to a fixed band like [-3, 3] is equivalent to winsorizing -- it bounds the output range but leaves the mean and standard deviation used to compute every score still skewed by the raw outlier, so the other 99% of names get subtly wrong z-scores even though none of them individually look suspicious.`,
     followUp: `Should you winsorize using fixed percentiles (say 1st/99th) every day, or a threshold that adapts to that day's cross-section? (Generally percentile-based and recomputed each day/cross-section, since a fixed absolute threshold doesn't adapt to the feature's typical scale changing over time or across different universes -- a percentile cutoff automatically rescales with whatever that day's distribution actually looks like.)`,
   },
+  {
+    id: "qr-features-20261130-cyclical-sine-cosine-day-of-week-encoding",
+    module: "features",
+    title: "Cyclical sine/cosine encoding for a day-of-week or month-of-year feature, instead of raw integer labels",
+    difficulty: "warmup",
+    question: `You want to feed "month of year" into a model as a numeric feature. Encoding it as a plain integer, January equals 1 through December equals 12, seems simple enough. What's the problem with that, and what would you do instead?`,
+    thinking: `A raw integer encoding implies a linear ordering with a false discontinuity: it tells the model December (12) is as far as possible from January (1), when on the calendar they're actually ADJACENT months, one apart -- any model that treats the feature as ordinary numeric input (linear regression, a tree splitting on thresholds, distance-based methods) will systematically misjudge the similarity between late-year and early-year observations. The fix is to encode the cyclical variable as a point on a circle instead of a point on a line: map month m (1 through 12) to an angle (m divided by 12, times 2*pi), then take both sine and cosine of that angle as two separate features. December and January now sit close together in (sine, cosine) space, exactly as they should, and the wraparound discontinuity disappears -- the same trick applies to day-of-week, hour-of-day, or any other feature that's really a position on a cycle, not a position on a line.`,
+    answer: `A raw integer encoding falsely implies December (12) is maximally far from January (1), when they're actually adjacent on the calendar -- any model treating it as ordinary numeric input will misjudge similarity across the year boundary. Instead, map the value onto a circle: compute an angle as (value / period) * 2*pi, then use sine and cosine of that angle as two features. December and January end up close together in that two-dimensional space, correctly capturing the cyclical structure, with the same trick applying to day-of-week or hour-of-day.`,
+    python: `import numpy as np
+import pandas as pd
+
+months = pd.Series([11, 12, 1, 2, 6])  # Nov, Dec, Jan, Feb, Jun
+
+angle = 2 * np.pi * months / 12   # map 1..12 onto a full circle
+
+month_sin = np.sin(angle)
+month_cos = np.cos(angle)
+
+cyclical = pd.DataFrame({"month": months, "sin": month_sin.round(3), "cos": month_cos.round(3)})
+print(cyclical)
+# Dec (12) and Jan (1) land close together in (sin, cos) space,
+# while a raw integer encoding would put them 11 apart -- as far as possible`,
+    trap: `Using only sine (or only cosine) alone as "the" cyclical feature -- a single trig function isn't injective over a full cycle (sin(0) equals sin(pi), for instance), so two genuinely different points on the circle collide onto the same single value; you need BOTH sine and cosine together to uniquely identify a position on the cycle.`,
+    followUp: `Would this encoding make sense for "day of month" (1 through roughly 30)? (Less cleanly -- day-of-month doesn't have a fixed period since months have 28 to 31 days, so the "wraparound" isn't exactly cyclical in the same sense; it's a reasonable approximation but a feature like day-of-week or month-of-year, with a genuinely fixed period, is the cleaner fit for this trick.)`,
+  },
 ];

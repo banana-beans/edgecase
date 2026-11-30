@@ -3955,4 +3955,34 @@ print("smallest eigenvalue of shrunk cov:", shrunk_eigenvalues.min())
     trap: `Reaching for shrinkage only after the optimizer visibly breaks (produces absurd weights or errors out) -- a near-singular covariance matrix can also produce weights that look merely "aggressive" rather than obviously broken, quietly driving excessive concentration and turnover for a long time before anyone traces it back to the covariance estimate itself.`,
     followUp: `Does shrinkage toward a constant-correlation target make sense for every asset universe, or would a different target be more appropriate for some? (A single-factor or multi-factor model target (shrinking toward covariance implied by common factors like market beta and sector) is often more appropriate than a flat constant-correlation target for an equity universe with well-known factor structure, since it encodes genuine structural information about why assets co-move rather than assuming one uniform correlation across completely different sectors.)`,
   },
+  {
+    id: "qr-portfolio-20261130-adv-position-limit-self-defeating",
+    module: "portfolio",
+    title: "Position limits set as a percent of average daily volume can be self-defeating when your own trades move that volume",
+    difficulty: "hard",
+    question: `Your fund caps every position at 10% of a name's 20-day average daily volume (ADV), to keep liquidation risk bounded. The strategy scales up, and now your own trading is a meaningful fraction of several names' reported volume. What breaks?`,
+    thinking: `The whole point of an ADV-based cap is to size a position against an independent measure of how much the market can absorb -- but ADV is computed from REPORTED trading volume, and once your own flow is a meaningful share of that reported volume, the measure you're using to size your risk is partly caused by your own past trading, not purely an external liquidity signal; this is a reflexive, chicken-and-egg loop: trading more pushes ADV up, which raises your own allowed position size, which lets you trade even more, in a feedback cycle that can quietly inflate your apparent "safe" capacity well past what the market could actually absorb from a THIRD party's perspective if you needed to exit in a hurry. The practical fix is to separate "volume I caused" from "volume that would exist without me" -- using an ADV measure that either predates your current participation, or explicitly nets out your own historical fills, so the cap reflects genuine third-party liquidity rather than partially reflecting itself.`,
+    answer: `Once your own trading is a meaningful share of reported volume, ADV stops being an independent liquidity measure -- trading more inflates ADV, which raises your allowed position size, which lets you trade even more, a reflexive feedback loop. The cap needs to be based on volume that would exist WITHOUT your participation: net your own historical fills out of the ADV calculation, or use a volume estimate from before you scaled up, so the limit reflects genuine third-party liquidity rather than partly reflecting your own footprint.`,
+    python: `import pandas as pd
+
+volume = pd.DataFrame({
+    "day": range(1, 6),
+    "total_reported_volume": [100_000, 110_000, 130_000, 150_000, 180_000],
+    "your_own_volume": [5_000, 12_000, 25_000, 40_000, 60_000],
+})
+
+# naive ADV includes your own flow -- it's partly self-referential
+volume["naive_adv"] = volume["total_reported_volume"].rolling(5, min_periods=1).mean()
+
+# third-party ADV: strip your own fills out before averaging, so the
+# limit reflects what the market WITHOUT you could actually absorb
+volume["third_party_volume"] = volume["total_reported_volume"] - volume["your_own_volume"]
+volume["third_party_adv"] = volume["third_party_volume"].rolling(5, min_periods=1).mean()
+
+print(volume[["day", "naive_adv", "third_party_adv"]])
+# naive_adv rises partly BECAUSE your own trading rose -- third_party_adv
+# shows the more honest, non-reflexive liquidity picture`,
+    trap: `Assuming this problem only matters for a single giant fund -- several correlated strategies each individually small relative to ADV, but all trading the same crowded factor at the same time, can collectively create the exact same reflexive volume inflation without any single participant looking large enough on their own to suspect it.`,
+    followUp: `How would you detect, after the fact, whether a name's ADV growth over the past year is organic or mostly caused by your own scaling? (Compare the correlation between your own position size in that name over time and its ADV growth -- a name whose ADV closely tracks your own participation's growth, while comparable un-traded peers' ADV stayed flat, is a strong sign the growth is self-caused rather than organic.)`,
+  },
 ];

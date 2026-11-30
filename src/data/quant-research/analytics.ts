@@ -3953,4 +3953,28 @@ print("Sortino A vs B:", round(sortino(returns_a), 3), round(sortino(returns_b),
     trap: `Treating Sortino as strictly "better" than Sharpe and switching metrics entirely -- Sortino has its own blind spot, since it ignores upside volatility completely, which can make a strategy with huge, erratic upside swings (but little downside) look deceptively smooth; the two metrics answer different questions and are more useful read together than as a replacement for one another.`,
     followUp: `What target return should the downside deviation be computed relative to -- zero, the risk-free rate, or something else? (Depends on what you're asking: zero downside deviation measures variability of outright losses; using the risk-free rate (or a required minimum return / MAR) measures variability of returns that fail to clear a specific hurdle, which is the more decision-relevant choice when the real question is "how risky is it relative to what I actually need this strategy to deliver," not just "how often does it lose money.")`,
   },
+  {
+    id: "qr-analytics-20261130-omega-ratio-full-distribution",
+    module: "analytics",
+    title: "Omega ratio: using the full return distribution relative to a threshold, instead of collapsing risk into one moments-based number",
+    difficulty: "warmup",
+    question: `Sharpe uses mean and standard deviation. Sortino swaps in downside deviation. Your interviewer asks if you know a performance ratio that doesn't summarize risk with a single moment-based number at all. What would you bring up, and why might it matter?`,
+    thinking: `Both Sharpe and Sortino compress the entire shape of a return distribution down to one or two numbers (mean and some flavor of standard deviation), which throws away any information about skewness, fat tails, or exactly how the gains and losses are distributed above and below a threshold -- two strategies can have identical mean and variance while one has frequent small losses and occasional huge gains and the other has the reverse, and Sharpe can't distinguish them at all. The Omega ratio sidesteps this by using the FULL distribution directly: pick a threshold return (often zero, or the risk-free rate), and define Omega as the probability-weighted sum of gains above that threshold divided by the probability-weighted sum of losses below it -- equivalently, the ratio of the area above and below the threshold under the empirical cumulative distribution. Because it's built straight from the empirical distribution rather than from a couple of summary moments, it naturally captures skew and tail behavior that Sharpe and Sortino, by construction, cannot see.`,
+    answer: `The Omega ratio: pick a threshold return (often zero), and compute the probability-weighted sum of returns above it divided by the probability-weighted sum of shortfalls below it, using the full empirical distribution rather than compressing it into mean and some form of standard deviation. Because it's computed straight from the distribution rather than from its first two moments, it captures skewness and tail shape that Sharpe and Sortino, by construction, are blind to -- two strategies with identical mean and variance but very different skew will show different Omega ratios.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+returns = rng.normal(0.0005, 0.01, 1000)
+threshold = 0.0  # Omega relative to a zero hurdle
+
+gains = returns[returns > threshold] - threshold
+losses = threshold - returns[returns <= threshold]
+
+omega = gains.sum() / losses.sum()
+print("Omega ratio:", round(omega, 3))
+# > 1 means probability-weighted upside above the threshold outweighs
+# probability-weighted downside below it -- no mean/variance summary needed`,
+    trap: `Treating Omega as a drop-in replacement that makes Sharpe obsolete -- it answers a genuinely different question (full-distribution reward-to-risk at a chosen threshold) and depends heavily on which threshold you pick, so it's a useful complement for catching skew/tail effects Sharpe hides, not a universal upgrade that replaces reporting Sharpe alongside it.`,
+    followUp: `How sensitive is the Omega ratio to the choice of threshold? (Quite sensitive -- moving the threshold changes which returns count as "gains" versus "losses" in the sum, so Omega is really a function evaluated at a point, not a single fixed number, and a full comparison between two strategies should look at how Omega varies across a range of thresholds rather than trusting one arbitrarily chosen cutoff.)`,
+  },
 ];

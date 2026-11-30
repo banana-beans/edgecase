@@ -4139,4 +4139,31 @@ print(pd.DataFrame({
     trap: `Assuming this only matters for a tiny handful of outlier companies that reschedule earnings dramatically -- estimate-to-confirmed drift of a few days is routine and widespread across most names, so a "days until earnings" feature built on the confirmed field is systematically, not occasionally, leaking a few days of foresight across the whole universe.`,
     followUp: `How would you build this feature correctly without an append-only log of date revisions already on hand? (Approximate it conservatively using the prior year's confirmed date plus a buffer, since that's closer to what a live estimate would have looked like, and treat the feature's precision as inherently noisier than the confirmed-date version -- the honest, degraded version is the correct benchmark, not a reason to fall back to the leaky one.)`,
   },
+  {
+    id: "qr-pit-20261130-form-13d-13g-disclosure-lag",
+    module: "pit",
+    title: "Form 13D/13G beneficial ownership filings: a 10- or 45-day disclosure lag between crossing the threshold and the filing going public",
+    difficulty: "core",
+    question: `You build a feature off SEC Form 13D/13G filings -- a signal flags when an investor's reported ownership stake crosses 5% of a company. You timestamp the feature using the date the filer's stake ACTUALLY crossed 5%, which is stated inside the filing itself. What's wrong with that choice?`,
+    thinking: `A Form 13D or 13G discloses that an investor crossed the 5% ownership threshold, but it is filed AFTER the fact, with a lag the SEC itself grants: an activist-intent 13D has up to 10 days to file after crossing the threshold, while a passive 13G filer can have as long as 45 days after quarter-end, depending on filer type -- either way, the market, and your backtest, could not have known about the crossing on the date the filing says it happened, only once the filing actually posted to EDGAR. Timestamping the feature with the "as of" date written inside the document instead of the filing's own public availability date is the exact same class of error as using a 10-Q's fiscal period-end date instead of its filing date -- the content's own internal "as of" date is never the right point-in-time stamp; only "when could the public actually have read this" is.`,
+    answer: `The filing's internal "crossed 5% on this date" is not when the public could know it -- the filer has a lag (up to 10 days for an activist 13D, up to 45 days after quarter-end for a passive 13G) before the filing is actually made public on EDGAR. Timestamp the feature using the filing's EDGAR acceptance date, not the ownership-crossing date written inside it, the same discipline as any other filing-vs-event-date gap.`,
+    python: `import pandas as pd
+
+filings = pd.DataFrame({
+    "filer": ["Fund A", "Fund B"],
+    "crossed_5pct_date": pd.to_datetime(["2026-03-01", "2026-03-10"]),
+    "edgar_filed_date": pd.to_datetime(["2026-03-11", "2026-04-24"]),  # 10d / 45d lag
+})
+
+# WRONG: using the date written inside the filing -- not public knowledge yet
+filings["wrong_pit_date"] = filings["crossed_5pct_date"]
+
+# RIGHT: a signal built on this filing can only act once it's actually public
+filings["correct_pit_date"] = filings["edgar_filed_date"]
+
+filings["lag_days"] = (filings["edgar_filed_date"] - filings["crossed_5pct_date"]).dt.days
+print(filings[["filer", "crossed_5pct_date", "edgar_filed_date", "lag_days"]])`,
+    trap: `Assuming every 13D/13G carries the same lag -- an activist 13D's 10-day window is much tighter than a passive institution's 13G, which can run to 45 days after quarter-end, so a single hardcoded lag assumption applied to both filing types either overstates the activist case's leakage risk or badly understates the passive case's.`,
+    followUp: `Does an AMENDED 13D/A filing (reporting a change in an already-disclosed position) carry the same disclosure timeline as the original? (Amendments generally must be filed "promptly" after a material change, which is less precisely defined than the original 10-day window -- in practice this means the same PIT discipline applies, use the amendment's own EDGAR filing date, but the lag itself is less predictable and worth flagging as noisier in the feature.)`,
+  },
 ];

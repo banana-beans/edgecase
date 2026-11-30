@@ -4021,4 +4021,37 @@ print(df[["sector", "ticker", "ret", "demeaned_ret"]])`,
     trap: `Trying to subtract the agg() result directly from the original column (df["ret"] - df.groupby("sector")["ret"].agg("mean")) -- pandas will try to align on index/sector labels and either raise or silently produce NaNs everywhere, since the aggregated result's index is the group keys, not the original row index.`,
     followUp: `If you need the per-group mean AND a separate per-group rank in the same pass, would you call transform() twice, or is there a more efficient way? (You can call transform() once per statistic needed -- each call is its own group-by pass internally, so two different per-group broadcasts, like mean and rank, generally do mean two transform() calls; there's no single call that returns multiple differently-shaped broadcasts at once, though you can chain assignment of both onto the DataFrame in sequence.)`,
   },
+  {
+    id: "qr-data-20261130-incremental-parquet-append-vs-read-concat",
+    module: "data",
+    title: "Appending a new day's data to a growing dataset: partitioned writes vs read-everything-and-concat",
+    difficulty: "core",
+    question: `Every evening your pipeline reads the entire historical parquet file, concatenates today's new rows, and rewrites the whole file to disk. It works, but it's gotten slow. What's wrong with this approach, and how would you fix it?`,
+    thinking: `The problem is that the cost of a daily update scales with the TOTAL size of the dataset, not with the size of the new data -- reading, holding in memory, and rewriting ten years of history just to add one day's rows is O(total history) work for O(1) new information, so the job gets linearly slower every single day forever, even though nothing about today's update got harder. The fix is to stop treating "the dataset" as one monolithic file that must be fully rewritten, and instead partition it (by date, or date and ticker) so that appending new data means writing ONE new small partition, touching zero bytes of old history. This is exactly what a partitioned parquet dataset (one file or folder per day, read back with a single read_parquet call over the whole directory) gives you for free. The underlying principle -- separate "what changed" from "what already existed," and make the cost of an update proportional to the former, not the latter -- is a general one: the same reasoning is why you'd never recompute a cumulative sum from scratch on every new tick either.`,
+    answer: `Rewriting the whole file costs O(total history) every day for O(1) new data, so the job gets slower forever as history accumulates. Partition the dataset on disk, by date (and optionally by ticker), so each day writes exactly one new, small partition file and touches none of the old ones. Reading back the full history is still one read_parquet call over the partitioned directory -- pandas/pyarrow transparently stitches the partitions together -- but writing a day's update becomes O(new rows), not O(all rows).`,
+    python: `import pandas as pd
+from pathlib import Path
+
+root = Path("market_data")  # one subfolder per trading day on disk
+
+def append_day(day: str, day_df: pd.DataFrame) -> None:
+    # write ONLY today's rows, into their own partition -- O(new rows),
+    # never touches any previously written day's file
+    partition_dir = root / ("date=" + day)
+    partition_dir.mkdir(parents=True, exist_ok=True)
+    day_df.to_parquet(partition_dir / "data.parquet", index=False)
+
+def read_history() -> pd.DataFrame:
+    # pyarrow stitches every date= partition back into one frame;
+    # readers who only need a date range can push that filter down
+    # to the partition level instead of loading everything
+    return pd.read_parquet(root)
+
+# contrast with the slow pattern this replaces:
+#   full_history = pd.read_parquet("one_big_file.parquet")
+#   full_history = pd.concat([full_history, todays_rows])
+#   full_history.to_parquet("one_big_file.parquet")   # rewrites everything`,
+    trap: `Partitioning by ticker alone (not date) when most queries ask for "all tickers on date X" -- that layout forces the reader to open every ticker's file and filter, which is just as slow as one big file for date-range queries; partition on the dimension your reads actually filter on, which for a daily-update pipeline is almost always date first.`,
+    followUp: `What happens if a vendor sends a LATE correction to a date you already wrote a partition for three weeks ago? (You rewrite just that one partition, not the whole dataset -- the cost is still proportional to the one day that changed, not to the full history, which is the whole point of partitioning; this is also why you'd keep partitions reasonably granular rather than one partition per year.)`,
+  },
 ];

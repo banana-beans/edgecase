@@ -4178,4 +4178,35 @@ print("Benjamini-Hochberg count:    ", bh_k)`,
     trap: `Running the 200 tests, finding nothing survives Bonferroni, and then re-running the search on a slightly different universe or lookback window "to check" -- that's just multiple testing one level up, and repeating the whole search until something clears the bar reproduces the exact same inflated false-positive problem at the level of searches rather than individual tests.`,
     followUp: `If 15 of the 200 features are highly correlated with each other (several variations on the same underlying idea), does that make the multiple-testing problem better or worse than if all 200 were independent? (Somewhat better for the raw false-positive count, since correlated tests aren't 200 fully independent chances to get a false positive -- but it also means a correction built assuming independence, like a naive Bonferroni, is overly conservative in that case; a procedure that accounts for the correlation structure, or at minimum deduplicating highly similar features before testing, gives a more honest picture.)`,
   },
+  {
+    id: "qr-stats-20261130-mcnemar-paired-hit-rate-comparison",
+    module: "stats",
+    title: "McNemar's test for comparing two directional models' hit rates on the same days, instead of just comparing accuracy numbers",
+    difficulty: "hard",
+    question: `Model A calls the market's direction correctly on 58% of days, Model B on 61%, both evaluated on the same 400 days. Is B meaningfully better, or could this gap be noise? How would you test it properly, given both models see the SAME days?`,
+    thinking: `A naive two-sample test (like comparing two independent proportions with a z-test) assumes the two accuracy rates come from unrelated samples, but here they emphatically don't -- both models are scored on the identical 400 days, so their errors are correlated (both models probably struggle on the same volatile days and do well on the same calm ones), and treating them as independent throws away that structure and generally gets the uncertainty wrong. The right tool for "two classifiers evaluated on the same paired cases, binary correct/incorrect outcome" is McNemar's test: build a 2x2 contingency table of (A correct, A wrong) crossed with (B correct, B wrong) across the 400 days, and the test statistic only depends on the two DISCORDANT cells -- days where exactly one model was right and the other wrong -- because days where both agree (both right or both wrong) carry no information about which model is better. This is the binary-outcome, paired-sample analog of the paired t-test for continuous outcomes.`,
+    answer: `Don't compare the two accuracy percentages with an independent-samples test -- both models are scored on the SAME 400 days, so their correctness is correlated and the comparison needs to be paired. Build a 2x2 table of which days each model got right, and run McNemar's test, which looks only at the discordant cells (days exactly one model was right) since days both agree on carry no information about which is better. A small or insignificant McNemar statistic means the observed 58% vs 61% gap is consistent with noise given how often the two models actually disagree.`,
+    python: `import numpy as np
+from scipy.stats import chi2
+
+rng = np.random.default_rng(0)
+n_days = 400
+a_correct = rng.random(n_days) < 0.58
+b_correct = rng.random(n_days) < 0.61
+
+# the 2x2 contingency table of paired outcomes
+both_right = (a_correct & b_correct).sum()
+both_wrong = (~a_correct & ~b_correct).sum()
+a_only = (a_correct & ~b_correct).sum()   # discordant: A right, B wrong
+b_only = (~a_correct & b_correct).sum()   # discordant: B right, A wrong
+
+# McNemar's test statistic uses ONLY the discordant pairs
+statistic = (abs(a_only - b_only) - 1) ** 2 / (a_only + b_only)  # continuity-corrected
+p_value = 1 - chi2.cdf(statistic, df=1)
+
+print("discordant days -- A only:", a_only, " B only:", b_only)
+print("McNemar statistic:", round(statistic, 3), " p-value:", round(p_value, 4))`,
+    trap: `Running an ordinary two-proportion z-test on 58% vs 61% as if the two samples were independent -- that ignores the pairing entirely and generally gives the wrong standard error (too large if the models' errors are positively correlated, which they usually are for two models looking at the same market), making a real difference look less significant than it is, or occasionally the reverse.`,
+    followUp: `What would it mean if a_only and b_only (the discordant counts) are both very small, even though both_right plus both_wrong is large? (It means the two models almost always agree, right or wrong together, so there's very little information in this sample to distinguish them even if 400 days sounds like a lot -- McNemar's test's power depends on the number of discordant pairs, not the total sample size, and a model pair that rarely disagrees needs far more days to resolve a real difference between them.)`,
+  },
 ];
