@@ -4166,4 +4166,38 @@ print(filings[["filer", "crossed_5pct_date", "edgar_filed_date", "lag_days"]])`,
     trap: `Assuming every 13D/13G carries the same lag -- an activist 13D's 10-day window is much tighter than a passive institution's 13G, which can run to 45 days after quarter-end, so a single hardcoded lag assumption applied to both filing types either overstates the activist case's leakage risk or badly understates the passive case's.`,
     followUp: `Does an AMENDED 13D/A filing (reporting a change in an already-disclosed position) carry the same disclosure timeline as the original? (Amendments generally must be filed "promptly" after a material change, which is less precisely defined than the original 10-day window -- in practice this means the same PIT discipline applies, use the amendment's own EDGAR filing date, but the lag itself is less predictable and worth flagging as noisier in the feature.)`,
   },
+  {
+    id: "qr-pit-20261201-updated-at-column-not-knowledge-date",
+    module: "pit",
+    title: "A database updated_at column reflects the last touch by ANY process, not when you actually learned the fact",
+    difficulty: "hard",
+    question: `Your fundamentals table has an updated_at timestamp column, and your pipeline uses it as the point-in-time "as of" date -- the moment you could have known each value. A backtest built this way looks suspiciously good. What's the likely bug?`,
+    thinking: `updated_at usually means "the last time any write touched this row," and that's a much broader category of event than "the moment this specific fact became knowable." A nightly ETL job doing routine maintenance -- re-running a schema migration, backfilling a new column for old rows, deduplicating, or simply re-writing the table during a vendor re-sync -- bumps updated_at on rows whose actual underlying fact (say, last quarter's reported revenue) was knowable months earlier. If that incidental re-touch happens to land right before a profitable period in your backtest, you've accidentally let the row's timestamp drift close to "now," making old information look like it just became available -- a lookahead bias that's invisible unless you specifically ask "what does this timestamp actually measure." The fix is to track knowledge explicitly: a dedicated first_seen_at or as_of field set once, at ingestion, and never touched again by later unrelated writes, so that the PIT timestamp always means exactly one thing -- when this specific value was first knowable -- rather than "whenever this row was last written for any reason."`,
+    answer: `updated_at typically tracks the last write to a row for ANY reason -- a migration, a backfill, a routine re-sync -- not specifically when that row's fact became knowable. Using it as the PIT cutoff risks silently importing lookahead bias whenever a row gets incidentally re-touched well after its real knowledge date. The fix is a dedicated, write-once first_seen_at (or as_of) field set at ingestion time and never updated by unrelated downstream writes, so the timestamp means exactly "when could we have known this," nothing else.`,
+    python: `import pandas as pd
+
+rows = pd.DataFrame({
+    "ticker": ["AAA", "AAA", "BBB"],
+    "fiscal_quarter_end": pd.to_datetime(["2023-12-31", "2024-03-31", "2023-12-31"]),
+    "revenue": [120.0, 135.0, 88.0],
+    # updated_at got bumped for ALL rows by an unrelated schema migration on 2024-06-01,
+    # even though AAA's Q4 2023 number was actually knowable back in Feb 2024
+    "updated_at": pd.to_datetime(["2024-06-01", "2024-06-01", "2024-02-10"]),
+    # first_seen_at was set once, at original ingestion, and never touched again
+    "first_seen_at": pd.to_datetime(["2024-02-08", "2024-05-09", "2024-02-10"]),
+})
+
+as_of = pd.Timestamp("2024-03-01")
+
+# WRONG: using updated_at drops AAA's Q4 2023 row entirely (looks "not yet known"),
+# even though it genuinely was knowable by March 1st
+wrong = rows[rows["updated_at"] <= as_of]
+print(wrong["ticker"].tolist())  # ["BBB"] -- AAA's real Q4 number silently excluded
+
+# RIGHT: first_seen_at correctly includes it
+right = rows[rows["first_seen_at"] <= as_of]
+print(right["ticker"].tolist())  # ["AAA", "BBB"]`,
+    trap: `Assuming any timestamp column that sounds like it means "when this became available" actually measures that -- always check what event in the ETL pipeline sets or updates that column; a column can be named plausibly and still measure the wrong thing.`,
+    followUp: `How would you catch this bug without access to the ETL source code? (Look for suspicious correlation between updated_at values and unrelated infrastructure events -- large batches of otherwise-unrelated rows all getting the identical updated_at timestamp on the same day is the signature of a bulk operation like a migration or re-sync, not of thousands of unrelated facts genuinely becoming knowable at the exact same instant.)`,
+  },
 ];

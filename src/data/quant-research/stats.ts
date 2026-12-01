@@ -4209,4 +4209,46 @@ print("McNemar statistic:", round(statistic, 3), " p-value:", round(p_value, 4))
     trap: `Running an ordinary two-proportion z-test on 58% vs 61% as if the two samples were independent -- that ignores the pairing entirely and generally gives the wrong standard error (too large if the models' errors are positively correlated, which they usually are for two models looking at the same market), making a real difference look less significant than it is, or occasionally the reverse.`,
     followUp: `What would it mean if a_only and b_only (the discordant counts) are both very small, even though both_right plus both_wrong is large? (It means the two models almost always agree, right or wrong together, so there's very little information in this sample to distinguish them even if 400 days sounds like a lot -- McNemar's test's power depends on the number of discordant pairs, not the total sample size, and a model pair that rarely disagrees needs far more days to resolve a real difference between them.)`,
   },
+  {
+    id: "qr-stats-20261201-mann-kendall-monotonic-trend",
+    module: "stats",
+    title: "Mann-Kendall test: checking for a monotonic trend in a noisy decay curve without assuming a linear shape",
+    difficulty: "core",
+    question: `You suspect a signal's information coefficient has been declining for the past 18 months, but a plot of monthly IC is noisy and doesn't look like a straight line. A linear regression of IC against time gives a small, barely-significant negative slope. How would you test for a genuine monotonic trend without assuming the decay is linear?`,
+    thinking: `A linear regression's t-test is really asking "is there a straight-line relationship," which is the wrong question if you only care whether IC has been generally going one direction, not whether that direction happens to be a perfect line -- the true decay could be concave, convex, or stepwise and a linear fit would understate it. The Mann-Kendall test instead asks a purely ordinal question: across every pair of time points, is the later value more often higher or lower than the earlier one? It counts, over all pairs (i, j) with i before j, how often value_j exceeds value_i versus the reverse, and builds a test statistic (S) from that signed count; under the null of no trend, positive and negative pair-comparisons should roughly balance, so S should be near zero, and its sampling distribution (adjusted for ties) gives a p-value for "no monotonic trend" without ever assuming the trend's functional form is linear. It's the trend-detection analog of using Spearman rank correlation instead of Pearson -- robust to the SHAPE of the relationship, sensitive only to its DIRECTION.`,
+    answer: `Mann-Kendall tests for a monotonic trend using only the sign of every pairwise comparison across time -- for each pair of points with the earlier one first, does the later value tend to be higher or lower -- rather than fitting a specific functional form. It's robust to a noisy, non-linear decay shape in a way a linear regression's slope test isn't, which makes it the right tool when you believe something is generally trending but don't want to assume it's doing so in a straight line.`,
+    python: `import numpy as np
+import pandas as pd
+from scipy.stats import norm
+
+def mann_kendall(x: np.ndarray) -> tuple[float, float]:
+    n = len(x)
+    # S = sum over all pairs i<j of sign(x[j] - x[i]) -- purely ordinal, no shape assumed
+    s = sum(np.sign(x[j] - x[i]) for i in range(n) for j in range(i + 1, n))
+
+    # variance of S under the null of no trend (tie-corrected would adjust this further)
+    var_s = n * (n - 1) * (2 * n + 5) / 18
+
+    if s > 0:
+        z = (s - 1) / np.sqrt(var_s)
+    elif s < 0:
+        z = (s + 1) / np.sqrt(var_s)
+    else:
+        z = 0.0
+
+    p_value = 2 * (1 - norm.cdf(abs(z)))
+    return z, p_value
+
+rng = np.random.default_rng(3)
+# a genuinely decaying but noisy, non-linear IC series
+months = np.arange(18)
+monthly_ic = 0.04 * np.exp(-0.08 * months) + rng.normal(0, 0.01, 18)
+
+z_stat, p_val = mann_kendall(monthly_ic)
+print(round(z_stat, 2), round(p_val, 4))
+# a large |z| and small p-value support a genuine monotonic decline,
+# independent of whether that decline is linear, exponential, or stepwise`,
+    trap: `Treating a borderline-significant linear regression slope as the final word on "is there a trend" -- a non-linear but genuinely monotonic decay can produce a weak, barely-significant linear slope purely because a straight line is a poor fit to its true shape, understating how real the trend actually is.`,
+    followUp: `What would you do differently if there were lots of tied monthly IC values (say, many months rounded to the same two-decimal IC)? (Use the tie-corrected variance formula for S -- ties reduce the number of informative pairwise comparisons, so the standard variance formula overstates the test's power unless it's adjusted downward for how many tied groups exist and their sizes.)`,
+  },
 ];

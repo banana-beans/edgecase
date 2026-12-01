@@ -3853,4 +3853,31 @@ print(holidays_2030)
     trap: `Assuming a hand-built AbstractHolidayCalendar is a substitute for a real exchange calendar library (like pandas_market_calendars) in production -- it's great for encoding a small set of well-known federal-style holidays, but a real exchange has one-off closures (a day of mourning, a weather closure, a special early close) that no rule-based calendar predicts; a maintained, actively-updated calendar source is still the right call for anything trading-critical.`,
     followUp: `How would you encode a holiday that's observed differently depending on which day of the week it falls on -- say, observed on Monday if it falls on Saturday, but on Friday if it falls on Sunday? (Write a custom observance function instead of using a built-in one like nearest_workday -- an observance function just takes a date and returns the adjusted date, so any asymmetric weekend-shift rule can be expressed as a plain Python function with an if/else on the date's weekday.)`,
   },
+  {
+    id: "qr-calendars-20261201-date-range-unit-mismatch",
+    module: "calendars",
+    title: "date_range's unit parameter: a second-resolution calendar silently fails to join a nanosecond-timestamped feed",
+    difficulty: "warmup",
+    question: `You build a reference calendar with pd.date_range at second resolution to save memory, then try to merge_asof it against a feed whose timestamps are nanosecond Timestamps. The join comes back with far fewer matches than you expect, even though the dates "look the same" when you print them. What's going on?`,
+    thinking: `A Timestamp's resolution (its "unit" -- seconds, milliseconds, microseconds, or nanoseconds) is part of how it's actually stored, not just a display setting -- pandas represents datetime64 values as an integer count of units since an epoch, so a value stored at second resolution and a value stored at nanosecond resolution are, under the hood, integers counted in different-sized steps. Two timestamps that print identically (same year-month-day-hour-minute-second) are NOT guaranteed to compare as exactly equal across a merge if the comparison machinery has to reconcile two different internal units, and depending on how the values were constructed, a second-resolution timestamp might not be bit-for-bit the same instant as what you'd expect from truncating the nanosecond one. The practical fix: don't rely on two differently-generated datetime columns matching exactly -- either cast both sides to the same explicit unit before joining (.astype("datetime64[ns]") or the unit= argument to date_range), or use merge_asof's tolerance parameter so you're doing a nearest-match join instead of requiring exact equality.`,
+    answer: `pandas stores datetime64 values as integers in a specific time unit (s, ms, us, or ns), and that unit is part of the dtype, not just cosmetic. Two columns built at different resolutions can look identical when printed but fail to compare equal in a merge if the underlying representations don't reconcile exactly. The fix is to explicitly cast both sides to the same unit before joining -- pd.date_range(..., unit="ns") or df["ts"].astype("datetime64[ns]") -- rather than trusting that two datetime columns from different sources already share one.`,
+    python: `import pandas as pd
+
+# calendar built at second resolution to save memory
+calendar = pd.date_range("2024-01-01", periods=3, freq="D", unit="s")
+print(calendar.dtype)  # datetime64[s]
+
+# feed timestamps arrive at nanosecond resolution (the pandas default)
+feed_ts = pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03"])
+print(feed_ts.dtype)  # datetime64[ns]
+
+# cast explicitly to a common unit before relying on exact-match joins
+calendar_ns = calendar.astype("datetime64[ns]")
+print((calendar_ns == feed_ts).all())  # True once both sides share one resolution
+
+# safer default for any join-by-timestamp: standardize units immediately on load
+def to_common_unit(ts) -> pd.DatetimeIndex:
+    return pd.DatetimeIndex(ts).astype("datetime64[ns]")`,
+    trap: `Trusting that two datetime64 columns "must" be comparable just because pandas lets you print, plot, and even subtract them without raising -- subtraction and display work across units, but exact equality comparisons used inside a merge key can behave unexpectedly if the two sides weren't built at the same resolution; always cast explicitly rather than assuming.`,
+  },
 ];

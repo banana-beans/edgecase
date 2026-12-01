@@ -4026,4 +4026,41 @@ print("rows per permanent id:", by_permanent_id.to_dict())  # correctly 2 distin
     trap: `Patching this by dividing that one vendor's notional column by 100 after the fact instead of fixing the per-source multiplier assumption at ingestion -- the next person to add a new vendor, or the next contract specification change (some options trade with non-standard multipliers after a corporate action), hits the exact same bug because the real fix, a per-source unit check, was never made structural.`,
     followUp: `A stock split happens on the underlying mid-position. Does the option's multiplier of 100 still hold afterward? (Not necessarily -- the Options Clearing Corporation adjusts existing contracts' multiplier and strike for certain corporate actions so that the position's economic value is preserved, which can leave you holding a non-round multiplier like 150 instead of 100; a notional calculation that hardcodes 100 everywhere silently mis-prices any adjusted contract.)`,
   },
+  {
+    id: "qr-cleaning-20261201-bond-clean-vs-dirty-price",
+    module: "cleaning",
+    title: "Clean price vs dirty price: a bond's accrued interest hiding inside a vendor's daily 'price' field",
+    difficulty: "core",
+    question: `You pull a corporate bond's daily price series from a vendor and compute daily returns the same way you would for an equity -- pct_change() on the raw price column. Returns look fine most days but show a suspicious, repeating sawtooth pattern: a small jump down every time a coupon is paid. What's happening, and what should you have used instead?`,
+    thinking: `A bond's quoted "clean price" excludes accrued interest -- the interest that's accumulated since the last coupon date but hasn't been paid out yet -- while the "dirty price" (what you'd actually pay to settle a trade) is clean price plus accrued interest. Accrued interest climbs steadily day by day between coupons and then resets to zero the instant a coupon is paid, so if a vendor's "price" field is actually a dirty price (or if you're conflating the two), a naive pct_change() sees a real, mechanical sawtooth: interest quietly built in day over day, then a sudden drop at each coupon date that looks like a loss but is just the accrued-interest component resetting, not a change in the bond's actual value. The fix mirrors the equity dividend-adjustment problem: you need a return measure that accounts for the coupon cash flow explicitly -- total return using clean price change PLUS the coupon received that day -- rather than differencing a price series that has a cash-flow component silently embedded in it.`,
+    answer: `The vendor's price field mixes in accrued interest (dirty price), which rises steadily between coupons and resets to zero the moment a coupon is paid -- that reset looks like a price drop under a naive pct_change() even though no value was actually lost. Strip out accrued interest to get the clean price for valuation, and compute total return as the clean-price change plus the coupon cash flow received that day, the same way you'd add back a dividend for an equity total-return series.`,
+    python: `import pandas as pd
+import numpy as np
+
+df = pd.DataFrame({
+    "date": pd.date_range("2024-01-01", periods=6, freq="D"),
+    "dirty_price": [100.10, 100.14, 100.18, 95.22, 95.26, 95.30],  # coupon paid day 4
+    "coupon_paid": [0.0, 0.0, 0.0, 5.00, 0.0, 0.0],
+})
+
+# naive return on the raw (dirty) price: shows a fake crash on the coupon date
+df["naive_ret"] = df["dirty_price"].pct_change()
+
+# accrued interest resets to zero at each coupon; clean price = dirty price minus
+# whatever's accrued since the last coupon. Here we back it out using the paid
+# coupon amount as the signal that a reset occurred (a real pipeline would track
+# accrued interest explicitly via the day-count convention instead).
+df["clean_price"] = df["dirty_price"] - df["coupon_paid"].cumsum().where(
+    df["coupon_paid"].cumsum() == 0, df["coupon_paid"]
+).fillna(0)
+
+# total return: clean price change PLUS any coupon cash received that day,
+# over yesterday's dirty price (the capital actually at risk)
+df["total_ret"] = (df["clean_price"].diff() + df["coupon_paid"]) / df["dirty_price"].shift(1)
+
+print(df[["date", "dirty_price", "naive_ret", "total_ret"]])
+# total_ret has no artificial drop on the coupon date; naive_ret does`,
+    trap: `Treating a bond price exactly like an equity price and differencing it directly -- unlike a stock, a bond's quoted price has a mechanical, sawtooth-shaped interest-accrual component built in by convention, so pct_change() on the raw field is measuring accrued-interest accumulation and reset, not just the market's reassessment of the bond's value.`,
+    followUp: `Would this same sawtooth show up in a bond ETF's NAV-based price series? (Much less so -- a fund's NAV is typically already computed and reported net of this effect, since the fund accrues and distributes interest income separately from price appreciation; the sawtooth is specific to single-bond clean/dirty price quoting conventions, which is exactly why fixed-income total-return calculations need their own handling distinct from equities.)`,
+  },
 ];

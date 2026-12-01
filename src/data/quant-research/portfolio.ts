@@ -3985,4 +3985,38 @@ print(volume[["day", "naive_adv", "third_party_adv"]])
     trap: `Assuming this problem only matters for a single giant fund -- several correlated strategies each individually small relative to ADV, but all trading the same crowded factor at the same time, can collectively create the exact same reflexive volume inflation without any single participant looking large enough on their own to suspect it.`,
     followUp: `How would you detect, after the fact, whether a name's ADV growth over the past year is organic or mostly caused by your own scaling? (Compare the correlation between your own position size in that name over time and its ADV growth -- a name whose ADV closely tracks your own participation's growth, while comparable un-traded peers' ADV stayed flat, is a strong sign the growth is self-caused rather than organic.)`,
   },
+  {
+    id: "qr-portfolio-20261201-blending-two-risk-models",
+    module: "portfolio",
+    title: "Blending a fundamental factor-model covariance with a statistical (PCA) factor-model covariance instead of picking one",
+    difficulty: "warmup",
+    question: `You have two ways to estimate the covariance matrix feeding your optimizer: a fundamental factor model (named factors like value, size, sector, built from analyst-defined exposures) and a statistical factor model (the top few principal components of historical returns, with no human-assigned meaning). Why might you use a weighted blend of both instead of just picking the better one?`,
+    thinking: `The two approaches make different, complementary mistakes. A fundamental model is only as good as its named factor list -- if a real source of common risk isn't one of the factors you defined (an emerging risk theme, a correlation pattern specific to the current regime), the fundamental model's covariance will miss it entirely, no matter how well-estimated its named factors are. A statistical (PCA) model finds whatever risk is actually IN the data, including things nobody thought to name, but its components have no economic interpretation, can flip or reorder from one re-estimation window to the next, and tend to be noisier out of sample because they're fit purely to realized covariance rather than anchored to a stable structural story. Blending them (a weighted average of the two covariance matrices, or stacking both sets of factors into one combined model) hedges against each one's specific blind spot: the fundamental model anchors the stable, interpretable, well-understood risks, while the statistical model's residual captures whatever structure the named factors missed. This is the same logic as combining z-scored signals of different reliability with inverse-variance weighting, just applied one level up, to the covariance estimate that FEEDS the optimizer rather than to the alpha signal itself.`,
+    answer: `A fundamental model can only capture risk through the factors you explicitly named, so it misses anything outside that list; a statistical (PCA) model captures whatever covariance structure is actually in the data but with uninterpretable, noisier, regime-unstable components. Blending both -- a weighted average of the two covariance matrices, or using the statistical model's residual on top of the fundamental factors -- hedges each approach's specific blind spot rather than betting the whole risk model on one of them being complete.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(11)
+n_assets, n_days = 30, 500
+returns = pd.DataFrame(rng.normal(0, 0.01, (n_days, n_assets)))
+
+# fundamental-style covariance: built from a small number of "named" factor exposures
+# (toy stand-in: regress each asset on 3 synthetic named factors, keep only that structure)
+named_factors = rng.normal(0, 0.01, (n_days, 3))
+betas = np.linalg.lstsq(named_factors, returns, rcond=None)[0]  # (3, n_assets)
+fundamental_cov = betas.T @ np.cov(named_factors.T) @ betas
+fundamental_cov += np.diag(returns.var().values) * 0.1  # idiosyncratic residual
+
+# statistical covariance: plain sample covariance, which implicitly contains
+# whatever the top principal components of realized returns actually were
+statistical_cov = returns.cov().to_numpy()
+
+# blend: weight toward the fundamental model's stability, but let the statistical
+# model's covariance structure fill in whatever the named factors missed
+w = 0.6
+blended_cov = w * fundamental_cov + (1 - w) * statistical_cov
+
+print(np.allclose(blended_cov, blended_cov.T))  # still symmetric, safe to feed an optimizer`,
+    trap: `Assuming "statistical" automatically means "more accurate" because it's fit directly to the data with no human assumptions -- a model with no structural anchor can overfit to a noisy estimation window and produce components that reorder or flip sign the next time you re-estimate it, which is exactly the instability a fundamental model's named, persistent factors are designed to avoid.`,
+  },
 ];

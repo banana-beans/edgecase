@@ -4054,4 +4054,42 @@ def read_history() -> pd.DataFrame:
     trap: `Partitioning by ticker alone (not date) when most queries ask for "all tickers on date X" -- that layout forces the reader to open every ticker's file and filter, which is just as slow as one big file for date-range queries; partition on the dimension your reads actually filter on, which for a daily-update pipeline is almost always date first.`,
     followUp: `What happens if a vendor sends a LATE correction to a date you already wrote a partition for three weeks ago? (You rewrite just that one partition, not the whole dataset -- the cost is still proportional to the one day that changed, not to the full history, which is the whole point of partitioning; this is also why you'd keep partitions reasonably granular rather than one partition per year.)`,
   },
+  {
+    id: "qr-data-20261201-transpose-upcasts-dtypes",
+    module: "data",
+    title: "DataFrame.T silently upcasts every column to one shared dtype",
+    difficulty: "core",
+    question: `You transpose a small DataFrame that has an int64 column, a float64 column, and a bool column -- just to eyeball a few rows as columns in a notebook. Afterward every value prints as a float, and a column that used to be True/False now shows 1.0/0.0. What happened, and why should you be careful with .T on a mixed-dtype frame?`,
+    thinking: `A DataFrame isn't one 2-D block of memory with per-cell types -- it's a column-oriented structure where each column can have its own dtype because each column is backed by its own array. Transposing turns what used to be columns into rows, but a row, unlike a column, has to be a single homogeneous array if the result is still going to be a well-typed 2-D structure -- there's no such thing as "a row with mixed dtypes" in that representation. So pandas has to pick ONE dtype that can hold every original column's values without losing information, which means it upcasts along the usual hierarchy: bool and int64 both fit inside float64, so everything becomes float64, and True/False become 1.0/0.0. If even one original column were a string, the common dtype would go all the way to object, and even your numeric columns would come back out as string-ish Python objects after the round trip. The deeper point: dtype is a per-column property, not a per-value property, so any operation that reshapes columns into rows (T, stack(), building a numpy array with .to_numpy() across mixed dtypes) forces a single common dtype and is lossy for anything other than a frame that was already homogeneous.`,
+    answer: `.T has to produce a single 2-D array, and that array can only have one dtype, so pandas upcasts every original column to the narrowest common type that can represent them all -- bool and int64 both fit inside float64, so the whole frame becomes float64 and booleans turn into 1.0/0.0. This is a general rule, not specific to transpose: any operation that collapses differently-typed columns into one axis (.to_numpy() on a mixed frame, np.array(df)) does the same upcast, and if a string column is involved the common dtype falls all the way to object.`,
+    python: `import pandas as pd
+
+df = pd.DataFrame({
+    "ticker_id": pd.array([1, 2, 3], dtype="int64"),
+    "price": pd.array([101.5, 42.25, 7.8], dtype="float64"),
+    "is_active": pd.array([True, False, True], dtype="bool"),
+})
+print(df.dtypes)
+# ticker_id      int64
+# price        float64
+# is_active       bool
+
+transposed = df.T
+print(transposed.dtypes)  # every row of the ORIGINAL frame -> one dtype: float64
+# 0    float64
+# 1    float64
+# 2    float64
+print(transposed)
+#            0     1    2
+# ticker_id  1.0   2.0  3.0
+# price    101.5  42.25 7.8
+# is_active  1.0   0.0  1.0   <-- booleans silently became floats
+
+# the safe way to inspect a few rows "sideways" without losing dtype info:
+# look at df.dtypes and df.head() separately, or use df.sample(3).to_dict("records")
+print(df.head(3).to_dict(orient="records"))
+# keeps each field's native python type instead of forcing one shared dtype`,
+    trap: `Assuming .T is a free, lossless reshape because "it's the same data, just rotated" -- it's only lossless when every column already shared one dtype; on a mixed-dtype frame it silently upcasts, and transposing back (.T.T) does NOT recover the original per-column dtypes, since the information about what each column used to be was already discarded on the first transpose.`,
+    followUp: `Would calling df.to_numpy() directly (without transposing) have the same upcasting problem? (Yes, for the same underlying reason -- a single numpy array has one dtype for the whole array, so collapsing a mixed-dtype DataFrame into one ndarray forces the same common-dtype promotion; df.values and df.to_numpy() hit the identical issue, which is why pandas keeps per-column block storage internally instead of one ndarray.)`,
+  },
 ];

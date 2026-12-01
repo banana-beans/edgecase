@@ -3955,4 +3955,36 @@ print(pd.DataFrame({
     trap: `Fixing this by just raising the flat borrow fee uniformly to "approximate" hard-to-borrow costs -- that still treats it as a pricing problem, when the real issue for the worst-case names is a zero-availability constraint, not a higher price; a name you genuinely couldn't borrow at 50% annualized fee is just as unshortable at 500%, so no single fee adjustment fixes an availability problem.`,
     followUp: `If you don't have historical locate/availability data, how would you approximate which historical shorts were likely infeasible? (Proxy it with short interest relative to float and days-to-cover, flagging names in the most crowded percentile as likely-unavailable on the days they were most heavily shorted, and separately report performance with and without those names to bound how much of your edge depends on trades you may not have actually been able to execute.)`,
   },
+  {
+    id: "qr-backtest-20261201-nav-cash-flow-contamination",
+    module: "backtest",
+    title: "pct_change() on a NAV series that includes intra-day cash contributions misattributes a cash event as investment return",
+    difficulty: "hard",
+    question: `Your backtest tracks the fund's net asset value (NAV) day by day and computes daily return as NAV.pct_change(). On the day you simulate adding fresh capital mid-backtest, the "return" spikes even though no position actually gained value that day. What's the bug, and how should daily return be computed instead?`,
+    thinking: `pct_change() on a raw NAV series silently assumes every change in NAV came from investment performance -- but NAV can also move because money was added or withdrawn, which has nothing to do with how well the strategy performed. If you inject new capital mid-backtest (modeling an investor subscription, say), NAV jumps up for a reason that's pure cash flow, and a naive pct_change() reports that jump as if the existing positions had suddenly become more valuable. This is exactly the distinction between time-weighted return (TWR, which measures the strategy's actual performance by excluding the effect of cash flows) and money-weighted/dollar-weighted return (which blends performance with the investor's own timing of deposits and withdrawals) -- for evaluating the STRATEGY itself, you want TWR, not a return number contaminated by when capital happened to move. The standard fix is to compute return over each sub-period between cash flows using (ending value minus cash flow) divided by beginning value, then geometrically link those sub-period returns together -- the cash flow is subtracted out of the numerator before the ratio is taken, so it never gets counted as performance.`,
+    answer: `Differencing a NAV series that includes cash contributions treats every dollar of new capital as if it were investment gain, which is wrong -- that's money-weighted contamination, not the strategy's actual performance. Compute time-weighted return instead: break the series into sub-periods bounded by each cash flow, calculate each sub-period's return as (ending value minus that period's cash flow) over beginning value, and geometrically chain the sub-period returns together so cash movements never get counted as gains or losses.`,
+    python: `import pandas as pd
+
+nav = pd.Series([1_000_000, 1_010_000, 1_020_000, 1_520_000, 1_535_000],
+                index=pd.date_range("2024-01-01", periods=5, freq="D"))
+# a $500,000 capital contribution landed on day index 3 -- pure cash flow, not P&L
+cash_flow = pd.Series([0, 0, 0, 500_000, 0], index=nav.index)
+
+# WRONG: naive pct_change treats the whole $500k jump as a 48.7% one-day "return"
+naive_ret = nav.pct_change()
+print(naive_ret.round(4).tolist())
+# [nan, 0.01, 0.0099, 0.4902, 0.0099]  <-- day 3 is contaminated by the contribution
+
+# RIGHT: time-weighted return subtracts the period's cash flow from the ending
+# value before taking the ratio, so the contribution itself contributes zero "return"
+beginning_value = nav.shift(1)
+twr_period = (nav - cash_flow - beginning_value) / beginning_value
+print(twr_period.round(4).tolist())
+# [nan, 0.01, 0.0099, 0.0099, 0.0099]  <-- day 3 now correctly reads as ordinary performance
+
+cumulative_twr = (1 + twr_period.dropna()).cumprod().iloc[-1] - 1
+print(round(cumulative_twr, 4))`,
+    trap: `Assuming NAV.pct_change() is a safe shortcut for "the strategy's return" just because it's one line of pandas -- it's only correct when NAV moves purely from investment performance; the instant your simulation (or a live fund) adds or removes capital between measurement dates, that line silently blends cash-flow timing into what's supposed to be a pure performance number.`,
+    followUp: `Would this same bug show up if you instead tracked returns as a weight vector (position sizes as a fraction of capital) rather than a raw dollar NAV? (Less directly -- weight-based accounting already normalizes by current capital each period, so a contribution that's immediately redeployed pro-rata across existing weights doesn't distort the return the same way; the NAV-differencing bug specifically comes from working in raw dollars across a cash event, which is why many backtest engines prefer to reason in returns-and-weights space and only convert to dollar P&L at the reporting layer.)`,
+  },
 ];

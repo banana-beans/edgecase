@@ -4121,4 +4121,40 @@ print(cyclical)
     trap: `Using only sine (or only cosine) alone as "the" cyclical feature -- a single trig function isn't injective over a full cycle (sin(0) equals sin(pi), for instance), so two genuinely different points on the circle collide onto the same single value; you need BOTH sine and cosine together to uniquely identify a position on the cycle.`,
     followUp: `Would this encoding make sense for "day of month" (1 through roughly 30)? (Less cleanly -- day-of-month doesn't have a fixed period since months have 28 to 31 days, so the "wraparound" isn't exactly cyclical in the same sense; it's a reasonable approximation but a feature like day-of-week or month-of-year, with a genuinely fixed period, is the cleaner fit for this trick.)`,
   },
+  {
+    id: "qr-features-20261201-distance-from-ma-is-momentum",
+    module: "features",
+    title: "Distance-from-moving-average and short-horizon momentum are often the same feature wearing two names",
+    difficulty: "hard",
+    question: `A teammate proposes adding a new feature: today's price minus its trailing 20-day moving average, divided by price ("distance from the 20-day MA"). You already have a 20-day momentum feature in the model. Before building it, how would you check whether this is actually new information or just momentum restated?`,
+    thinking: `Write both features out algebraically instead of trusting that two different-sounding descriptions are two different signals. Momentum over a window is (P_t minus P_t-20) divided by P_t-20 -- it compares today's price to the price exactly 20 days ago, one single point. "Distance from the 20-day MA" compares today's price to the AVERAGE of the last 20 prices, which is itself a smoothed, lagged summary of recent momentum -- a simple moving average is mathematically a (roughly) equally-weighted sum of the last 20 daily moves. In a trending market the two are highly correlated almost by construction, because the moving average is just a smoother, more lagged version of "where price was recently," and "distance from it" is just "how far have we moved since that lagged average point" -- a cousin of momentum, not an independent read on the market. The right test before adding it to a model isn't "does it sound different," it's a direct correlation or orthogonalization check: regress the proposed feature against existing momentum features and see how much variance is left in the residual, because that residual -- not the raw feature -- is the only part that can add incremental information.`,
+    answer: `Algebraically, distance-from-MA and momentum are close cousins: momentum compares price to a single lagged point, distance-from-MA compares price to a smoothed, lagged average of recent points, so both are fundamentally measuring "how far has price moved recently." Don't trust that a differently-worded feature is differently-informed -- regress it against your existing momentum features and check the residual's explanatory power; if the correlation is high, you're not adding a new signal, you're adding a smoothed duplicate that inflates the model's effective parameter count for free.`,
+    python: `import pandas as pd
+import numpy as np
+
+rng = np.random.default_rng(7)
+n = 500
+price = 100 * np.exp(np.cumsum(rng.normal(0.0003, 0.01, n)))  # one trending path
+df = pd.DataFrame({"price": price})
+
+# feature 1: classic 20-day momentum
+df["mom_20"] = df["price"].pct_change(20)
+
+# feature 2: "distance from the 20-day moving average"
+ma_20 = df["price"].rolling(20).mean()
+df["dist_from_ma_20"] = (df["price"] - ma_20) / ma_20
+
+valid = df.dropna()
+corr = valid["mom_20"].corr(valid["dist_from_ma_20"])
+print(round(corr, 3))  # typically well above 0.8 on a trending series -- not independent
+
+# the right question isn't "is corr high" in isolation, it's "how much is left after
+# controlling for momentum" -- regress the new feature on momentum and keep the residual
+import numpy.polynomial.polynomial as P
+beta, alpha = np.polyfit(valid["mom_20"], valid["dist_from_ma_20"], 1)[::-1]
+residual = valid["dist_from_ma_20"] - (alpha + beta * valid["mom_20"])
+print(residual.std() / valid["dist_from_ma_20"].std())  # how much unique variance survives`,
+    trap: `Judging feature novelty by name or intuition ("moving averages are a totally different technique from momentum") instead of by the actual math and an empirical correlation/residual check -- two features built from completely different-sounding formulas can still be near-duplicates once you write out what each one is actually computing.`,
+    followUp: `If the correlation is 0.85, should you drop the new feature entirely? (Not necessarily -- check whether the RESIDUAL (the 15% that's left after controlling for momentum) has any standalone predictive power; a highly correlated feature can still be worth keeping in a model with regularization if its small orthogonal component is genuinely informative, but it's rarely worth adding as a fully independent feature with its own unconstrained weight.)`,
+  },
 ];

@@ -3977,4 +3977,34 @@ print("Omega ratio:", round(omega, 3))
     trap: `Treating Omega as a drop-in replacement that makes Sharpe obsolete -- it answers a genuinely different question (full-distribution reward-to-risk at a chosen threshold) and depends heavily on which threshold you pick, so it's a useful complement for catching skew/tail effects Sharpe hides, not a universal upgrade that replaces reporting Sharpe alongside it.`,
     followUp: `How sensitive is the Omega ratio to the choice of threshold? (Quite sensitive -- moving the threshold changes which returns count as "gains" versus "losses" in the sum, so Omega is really a function evaluated at a point, not a single fixed number, and a full comparison between two strategies should look at how Omega varies across a range of thresholds rather than trusting one arbitrarily chosen cutoff.)`,
   },
+  {
+    id: "qr-analytics-20261201-monthly-resample-hides-tail-days",
+    module: "analytics",
+    title: "A tearsheet's 'worst month' statistic can hide that the entire loss happened in two or three days",
+    difficulty: "core",
+    question: `A strategy's monthly-return tearsheet shows its worst month at -4%, which looks perfectly survivable. An investor later asks why the strategy drew down 6% intraday on a single day inside that month before partially recovering. How can a -4% MONTH contain a much worse single DAY, and what does that tell you about reporting risk only at monthly granularity?`,
+    thinking: `Resampling daily P&L up to monthly P&L is a sum (or compounded product) over roughly 21 trading days, and a sum can net out a lot of volatility that any one investor actually had to live through in real time -- a sharp -6% day followed by a +2% partial recovery over the following week nets to something that reads as a mild -4% for the month, even though anyone watching the account on that specific day saw something much scarier, and anyone forced to react in the moment (a margin call, a risk-limit breach, a redemption decision) was reacting to the daily number, not the smoothed monthly one. This is the same underlying idea as "max drawdown depth vs max drawdown duration" being two different risk dimensions that get conflated into one number -- here it's "monthly aggregate loss" and "worst single-day move within the month" being two different risk dimensions that monthly-only reporting collapses into one. The fix for a tearsheet isn't to abandon monthly summaries (they're still useful for the big picture), it's to also report a separate, finer-grained statistic -- worst single day, or a rolling N-day minimum -- precisely because some risks (margin, forced liquidation, investor panic) are triggered at daily or intraday granularity, not monthly.`,
+    answer: `A monthly return is a sum (or compounded product) of roughly 21 daily returns, so a very bad day can be mostly offset by a partial recovery over the rest of the month and still net out to a mild-looking monthly number -- but anyone exposed to the account in real time, or any risk control that triggers off daily moves, experienced the bad day directly, not the smoothed month. A tearsheet should report both monthly aggregates AND a finer-grained statistic like worst single day or rolling N-day drawdown, because margin calls, risk-limit breaches, and investor reactions happen at daily granularity, not monthly.`,
+    python: `import pandas as pd
+import numpy as np
+
+rng = np.random.default_rng(5)
+daily_ret = pd.Series(rng.normal(0.0005, 0.008, 21),
+                       index=pd.bdate_range("2024-03-01", periods=21))
+# inject one sharp bad day followed by a partial, multi-day recovery
+daily_ret.iloc[10] = -0.06
+daily_ret.iloc[11:15] += 0.012  # partial recovery nets out most of the damage by month end
+
+monthly_ret = (1 + daily_ret).prod() - 1
+worst_day = daily_ret.min()
+
+print(f"monthly return: {monthly_ret:.4f}")   # looks like a mild, unremarkable month
+print(f"worst single day: {worst_day:.4f}")    # the number a risk desk actually cares about
+
+# a rolling N-day window catches a bad STRETCH even if no single day is extreme
+rolling_5d = (1 + daily_ret).rolling(5).apply(lambda x: x.prod() - 1)
+print(f"worst rolling 5-day window: {rolling_5d.min():.4f}")`,
+    trap: `Reporting only monthly (or lower-frequency) return statistics on a tearsheet because they look cleaner and less noisy -- aggregation over time is a form of smoothing, and smoothing by construction can hide exactly the sharp, fast-moving risk events (flash crashes, single-day gaps, forced-liquidation triggers) that matter most operationally, even when the long-run risk/return numbers look fine.`,
+    followUp: `Would reporting the strategy's annualized Sharpe ratio alongside the monthly tearsheet catch this kind of hidden single-day risk? (No -- Sharpe is computed from the same return series' mean and standard deviation, and standard deviation is itself symmetric and doesn't specifically flag isolated extreme days buried inside an otherwise ordinary-looking distribution; that's precisely why a dedicated worst-day or tail-risk statistic (CVaR, worst single day, rolling-window minimum) is reported as its own line, not inferred from Sharpe.)`,
+  },
 ];
