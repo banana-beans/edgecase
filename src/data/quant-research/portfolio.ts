@@ -4019,4 +4019,44 @@ blended_cov = w * fundamental_cov + (1 - w) * statistical_cov
 print(np.allclose(blended_cov, blended_cov.T))  # still symmetric, safe to feed an optimizer`,
     trap: `Assuming "statistical" automatically means "more accurate" because it's fit directly to the data with no human assumptions -- a model with no structural anchor can overfit to a noisy estimation window and produce components that reorder or flip sign the next time you re-estimate it, which is exactly the instability a fundamental model's named, persistent factors are designed to avoid.`,
   },
+  {
+    id: "qr-portfolio-20261202-tangency-vs-min-variance-robustness",
+    module: "portfolio",
+    title: "The minimum-variance portfolio is more robust to estimation error than the tangency portfolio -- because it never sees expected returns",
+    difficulty: "core",
+    question: `Mean-variance optimization gives you two natural candidate portfolios on the efficient frontier: the global minimum-variance portfolio (ignores expected returns entirely) and the tangency portfolio (maximizes Sharpe, using both the covariance matrix AND expected-return estimates). Which one is more robust to estimation error in practice, and why?`,
+    thinking: `The global minimum-variance portfolio depends ONLY on the covariance matrix, and while covariance estimates are themselves noisy, they're the more stable half of the optimizer's inputs -- variances and correlations tend to be estimated with reasonable precision from a few years of daily data. The tangency portfolio additionally requires expected-return estimates, and expected returns are notoriously the noisiest input in the whole framework: tiny differences in estimated mean returns can swing the tangency weights wildly, because the optimizer treats your best guess as if it were known with certainty and happily takes huge, concentrated bets on whichever asset's estimated return looks best, even if that estimate is well within noise of a competitor's. This is the classic "mean-variance optimization is an error maximizer" critique in its sharpest form: removing the expected-return input entirely sidesteps the single noisiest part of the whole pipeline, which is exactly why minimum-variance portfolios often perform competitively with, or better than, full mean-variance-optimized ones out of sample.`,
+    answer: `The minimum-variance portfolio is generally more robust, because it depends only on the covariance matrix, which is noisy but comparatively stable, while the tangency portfolio also needs expected-return estimates -- by far the noisiest input in the framework -- and the optimizer treats small, noisy differences in those estimates as if they were certain, producing wildly unstable, concentrated weights. This is why minimum-variance portfolios often hold up better out of sample despite deliberately ignoring return forecasts.`,
+    python: `import numpy as np
+
+# the "true" covariance is stable; treat it as known for this illustration
+cov = np.array([
+    [0.040, 0.010, 0.006, 0.004, 0.002],
+    [0.010, 0.035, 0.008, 0.003, 0.002],
+    [0.006, 0.008, 0.030, 0.005, 0.003],
+    [0.004, 0.003, 0.005, 0.025, 0.004],
+    [0.002, 0.002, 0.003, 0.004, 0.020],
+])
+inv_cov = np.linalg.inv(cov)
+ones = np.ones(5)
+
+# min-variance weights: depend ONLY on cov, no return estimate needed
+min_var_weights = inv_cov @ ones / (ones @ inv_cov @ ones)
+
+# tangency weights for TWO slightly different, equally plausible
+# expected-return estimates -- see how much the weights swing
+mu_a = np.array([0.08, 0.07, 0.065, 0.075, 0.07])
+mu_b = np.array([0.075, 0.075, 0.07, 0.07, 0.075])  # tiny perturbation
+
+tangency_a = inv_cov @ mu_a / (ones @ inv_cov @ mu_a)
+tangency_b = inv_cov @ mu_b / (ones @ inv_cov @ mu_b)
+
+print("min-variance weights:    ", min_var_weights.round(3))
+print("tangency weights (mu_a): ", tangency_a.round(3))
+print("tangency weights (mu_b): ", tangency_b.round(3))
+# a small change in estimated expected returns swings tangency weights
+# far more than min-variance weights, which never saw mu at all`,
+    trap: `Concluding from this that you should ALWAYS skip expected-return forecasting and run minimum-variance -- minimum-variance only looks better because the comparison's expected-return estimates were pure noise; if you genuinely have a skillful alpha signal, throwing it away is its own mistake. The real lesson is that mean-variance optimization amplifies whatever noise is in your inputs, so the fix is usually shrinking or regularizing the return estimates, not abandoning them outright.`,
+    followUp: `Does shrinking the expected-return vector toward a common mean (same logic as Ledoit-Wolf shrinkage for covariance) help stabilize tangency weights the same way? (Yes, for the same underlying reason -- pulling extreme, noisy individual return estimates toward a shared prior reduces the spread the optimizer can exploit, trading a bit of bias for a large reduction in estimation-driven variance in the resulting weights, mirroring exactly why covariance shrinkage helps the risk side of the same problem.)`,
+  },
 ];

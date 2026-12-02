@@ -4157,4 +4157,32 @@ print(residual.std() / valid["dist_from_ma_20"].std())  # how much unique varian
     trap: `Judging feature novelty by name or intuition ("moving averages are a totally different technique from momentum") instead of by the actual math and an empirical correlation/residual check -- two features built from completely different-sounding formulas can still be near-duplicates once you write out what each one is actually computing.`,
     followUp: `If the correlation is 0.85, should you drop the new feature entirely? (Not necessarily -- check whether the RESIDUAL (the 15% that's left after controlling for momentum) has any standalone predictive power; a highly correlated feature can still be worth keeping in a model with regularization if its small orthogonal component is genuinely informative, but it's rarely worth adding as a fully independent feature with its own unconstrained weight.)`,
   },
+  {
+    id: "qr-features-20261202-rank-pct-open-interval",
+    module: "features",
+    title: "rank(pct=True) lands in the half-open interval (0, 1], not the closed [0, 1]",
+    difficulty: "warmup",
+    question: `You convert a cross-sectional signal to rank(pct=True) before feeding it into a model that applies a logit (log-odds) transform downstream. A teammate assumes the output lies in the closed interval [0, 1], including both endpoints. Is that right, and why would the distinction matter here specifically?`,
+    thinking: `pandas' rank(pct=True) expresses each value's rank as (rank) divided by (count of non-null values in the group), using ranks that start at 1, not 0 -- so the smallest value in a group of n gets 1/n, not 0/n, and the largest gets n/n, exactly 1. That means the output lives in the HALF-open interval (0, 1]: it can equal exactly 1 but can never equal exactly 0. For most uses this is a harmless technicality, but it matters the moment a downstream transform is sensitive to the boundary -- a logit transform, log(p) minus log(1-p), diverges to negative infinity as p approaches 0 and to positive infinity as p approaches 1. Since your values can equal 1 exactly but never 0, you'd get a finite-but-huge positive logit for the top-ranked name and no symmetric blowup on the bottom end, an asymmetry introduced purely by rank(pct=True)'s own indexing convention, not by anything about the underlying signal.`,
+    answer: `No -- rank(pct=True) produces values in the half-open interval (0, 1], since ranks start at 1 rather than 0, so the smallest value gets 1/n (never exactly 0) while the largest can equal exactly 1. That asymmetry matters for anything sensitive to the boundary, like a logit transform, which diverges as the input approaches 1 but never actually sees a 0 to diverge the other way -- an artifact of the ranking convention, not the data.`,
+    python: `import pandas as pd
+import numpy as np
+
+signal = pd.Series([3.1, -0.4, 5.0, 1.2], name="signal")
+
+pct_rank = signal.rank(pct=True)
+print(pct_rank.tolist())
+# smallest value -> 0.25 (i.e. 1/4), NOT 0.0 -- ranks start at 1
+# largest value  -> 1.0 exactly -- the interval is (0, 1], not [0, 1]
+
+print("min possible with rank(pct=True):", 1 / len(signal))
+print("max possible with rank(pct=True):", 1.0)
+
+# a logit transform is well-behaved near the never-reached 0 end,
+# but blows up for the top-ranked name, which CAN land exactly at 1
+logit_input = pct_rank.clip(upper=0.999)  # guard the reachable boundary
+logit = np.log(logit_input / (1 - logit_input))
+print(logit.round(3).tolist())`,
+    trap: `Assuming rank(pct=True) is symmetric around 0.5 the way a min-max-scaled feature would be -- it isn't; the bottom end is always strictly greater than 0 (by exactly 1/n) while the top end can hit exactly 1, so clipping only the upper boundary before a logit transform is correct, but clipping the lower boundary "to be safe" is unnecessary and can distort small groups.`,
+  },
 ];

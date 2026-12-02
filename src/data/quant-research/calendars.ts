@@ -3880,4 +3880,35 @@ def to_common_unit(ts) -> pd.DatetimeIndex:
     return pd.DatetimeIndex(ts).astype("datetime64[ns]")`,
     trap: `Trusting that two datetime64 columns "must" be comparable just because pandas lets you print, plot, and even subtract them without raising -- subtraction and display work across units, but exact equality comparisons used inside a merge key can behave unexpectedly if the two sides weren't built at the same resolution; always cast explicitly rather than assuming.`,
   },
+  {
+    id: "qr-calendars-20261202-custombusinessday-oneoff-closure",
+    module: "calendars",
+    title: "CustomBusinessDay's holidays= parameter for a one-off exchange closure no library will ever encode",
+    difficulty: "core",
+    question: `Your US equities trading calendar is built from CustomBusinessDay with a standard USFederalHolidayCalendar. The exchange was closed for one extra day a few years back for an unscheduled reason (a weather emergency) that isn't in any holiday calendar library. Your calendar still marks that date as a valid trading day. How do you fix it without hand-rolling a whole new calendar class?`,
+    thinking: `CustomBusinessDay already accepts a holidays= parameter alongside (or instead of) a calendar= object -- you don't need to subclass AbstractHolidayCalendar just to bolt on a handful of one-off dates that no library will ever encode, since they're genuinely irregular, not rule-based. The right mental model: calendar= handles the RULE-based holidays (fixed dates, nth-weekday rules) that recur every year, while holidays= is the escape hatch for exceptions history actually produced -- unscheduled closures, emergency shutdowns, anything that was a one-time event rather than a recurring policy. Passing both together gives you the union of the rule-based calendar's output and your manually maintained list of exceptions, which is exactly the right division of labor: don't try to encode a one-off historical event as a "rule," and don't abandon the rule-based calendar just because it's missing a handful of dates it was never designed to know about.`,
+    answer: `Pass the one-off date directly into CustomBusinessDay's holidays= parameter alongside your existing calendar=; the two combine via union, so you keep all the rule-based holidays from the calendar object and add the exception without writing a new Holiday rule for an event that will never recur on a predictable schedule.`,
+    python: `import pandas as pd
+from pandas.tseries.offsets import CustomBusinessDay
+from pandas.tseries.holiday import USFederalHolidayCalendar
+
+# rule-based calendar: covers recurring federal holidays every year
+standard_bday = CustomBusinessDay(calendar=USFederalHolidayCalendar())
+
+# the unscheduled one-off closure isn't a "rule" -- it's a single
+# historical exception, so it goes in holidays=, not a new Holiday object
+market_bday = CustomBusinessDay(
+    calendar=USFederalHolidayCalendar(),
+    holidays=["2012-10-30"],  # example: an unscheduled full-market closure
+)
+
+window = pd.date_range("2012-10-26", "2012-11-02", freq=standard_bday)
+window_fixed = pd.date_range("2012-10-26", "2012-11-02", freq=market_bday)
+
+print("without the one-off exception:", list(window.date))
+print("with the one-off exception:   ", list(window_fixed.date))
+# the second list correctly skips 2012-10-30, the first one doesn't`,
+    trap: `Treating a one-off closure as a reason to abandon the maintained calendar library entirely and hardcode your own full holiday list -- you lose all the rule-based correctness (weekday offsets, observance rules) the library already gives you for free, just to fix a single exceptional date that holidays= could have patched in one line.`,
+    followUp: `If you accumulate several one-off exceptions over the years, should they live as a hardcoded list in the calendar-construction code, or somewhere else? (Generally somewhere else -- a small versioned config file or table of known exceptions, reviewed and appended to as they occur, so the exception list has its own audit trail separate from the code that builds the calendar, and isn't buried inside a function argument that's easy to forget was ever edited.)`,
+  },
 ];

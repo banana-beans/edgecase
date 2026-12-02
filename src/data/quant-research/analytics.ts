@@ -4007,4 +4007,38 @@ print(f"worst rolling 5-day window: {rolling_5d.min():.4f}")`,
     trap: `Reporting only monthly (or lower-frequency) return statistics on a tearsheet because they look cleaner and less noisy -- aggregation over time is a form of smoothing, and smoothing by construction can hide exactly the sharp, fast-moving risk events (flash crashes, single-day gaps, forced-liquidation triggers) that matter most operationally, even when the long-run risk/return numbers look fine.`,
     followUp: `Would reporting the strategy's annualized Sharpe ratio alongside the monthly tearsheet catch this kind of hidden single-day risk? (No -- Sharpe is computed from the same return series' mean and standard deviation, and standard deviation is itself symmetric and doesn't specifically flag isolated extreme days buried inside an otherwise ordinary-looking distribution; that's precisely why a dedicated worst-day or tail-risk statistic (CVaR, worst single day, rolling-window minimum) is reported as its own line, not inferred from Sharpe.)`,
   },
+  {
+    id: "qr-analytics-20261202-weekly-nav-aliasing-sharpe",
+    module: "analytics",
+    title: "Fixing sqrt(252) to sqrt(52) for a weekly-sampled NAV corrects the scaling, not the lost information",
+    difficulty: "hard",
+    question: `A fund that actually trades daily reports Sharpe ratios computed from WEEKLY NAV snapshots (one data point per Friday close), annualized with sqrt(52) instead of sqrt(252). Is adjusting the annualization constant from 252 to 52 enough to make this comparable to a daily-return Sharpe, or is something deeper lost?`,
+    thinking: `Fixing the annualization constant only corrects the SCALING of the final number -- it doesn't recover the information that was thrown away by sampling weekly in the first place. A strategy that trades daily has its true return-generating process at daily frequency; collapsing five days of path into one weekly observation averages out any daily-level volatility clustering or autocorrelation structure the true daily process has, in a way that can systematically understate (if returns are smoothed or autocorrelated) a strategy's actual risk. This is a form of aliasing: you're trying to infer a signal's true behavior from samples taken at too coarse a rate, and no annualization constant, however correctly chosen, can put back information that was never captured at weekly granularity to begin with. The only real fix is computing Sharpe from the return series at its native trading frequency, then annualizing THAT correctly -- using the right sqrt(52) is necessary but nowhere near sufficient.`,
+    answer: `No -- correcting sqrt(252) to sqrt(52) only fixes the annualization scaling, not the deeper problem that weekly sampling throws away the daily-level volatility structure a daily-trading strategy actually has. This is aliasing: no annualization constant can recover information never captured at that sampling frequency. The real fix is computing Sharpe from daily (or native-frequency) returns and annualizing that correctly, not patching the constant on an already-too-coarse series.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(11)
+n_days = 252
+
+# a daily return series with real day-to-day volatility clustering
+daily_vol = np.abs(np.sin(np.arange(n_days) / 10)) * 0.01 + 0.005
+daily_returns = rng.normal(loc=0.0003, scale=daily_vol)
+
+dates = pd.date_range("2026-01-01", periods=n_days, freq="B")
+daily = pd.Series(daily_returns, index=dates)
+
+# correct: Sharpe computed from the native daily series
+sharpe_daily = daily.mean() / daily.std() * np.sqrt(252)
+
+# weekly NAV: compound daily returns within each week, one obs per week
+weekly_nav_return = (1 + daily).resample("W-FRI").prod() - 1
+sharpe_weekly = weekly_nav_return.mean() / weekly_nav_return.std() * np.sqrt(52)
+
+print("Sharpe from native daily series:", round(sharpe_daily, 3))
+print("Sharpe from weekly-sampled NAV: ", round(sharpe_weekly, 3))
+# the two numbers can diverge meaningfully -- the annualization constant
+# was never the problem; the sampling frequency itself threw away information`,
+    trap: `Treating "use sqrt(52) instead of sqrt(252)" as the complete fix once you've noticed the data is weekly -- it's a necessary correction, but believing it makes the weekly-derived Sharpe directly comparable to a daily-derived one for the same underlying daily-trading strategy ignores that the two numbers can be measuring genuinely different amounts of captured risk, not just different units.`,
+  },
 ];

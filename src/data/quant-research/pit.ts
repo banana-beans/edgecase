@@ -4200,4 +4200,37 @@ print(right["ticker"].tolist())  # ["AAA", "BBB"]`,
     trap: `Assuming any timestamp column that sounds like it means "when this became available" actually measures that -- always check what event in the ETL pipeline sets or updates that column; a column can be named plausibly and still measure the wrong thing.`,
     followUp: `How would you catch this bug without access to the ETL source code? (Look for suspicious correlation between updated_at values and unrelated infrastructure events -- large batches of otherwise-unrelated rows all getting the identical updated_at timestamp on the same day is the signature of a bulk operation like a migration or re-sync, not of thousands of unrelated facts genuinely becoming knowable at the exact same instant.)`,
   },
+  {
+    id: "qr-pit-20261202-multiday-closure-breaks-fixed-lag",
+    module: "pit",
+    title: "A fixed N-trading-day reporting lag silently miscounts across an unscheduled multi-day market closure",
+    difficulty: "core",
+    question: `You impose a fixed 2-trading-day reporting lag on a fundamentals feed (data reported on day T becomes usable on T+2 trading days). During a multi-day unscheduled market closure -- say, several consecutive days the exchange was shut for a weather emergency -- what breaks about this fixed lag, and how do you catch it?`,
+    thinking: `A fixed N-trading-day lag is only as correct as your definition of "trading day" -- if your trading-day calendar was built from a standard holiday calendar library and doesn't know about an unscheduled, one-off closure, it will count days as "trading days" that the market was actually shut for, understating the true lag by exactly the number of closure days it doesn't know about. The report that was supposedly usable "2 trading days later" might actually still be ahead of when trading resumed and the market could have reacted to it. The general lesson: a reporting-lag calculation is only as trustworthy as the calendar it's counting against, and any gap between your calendar's notion of "trading day" and the market's actual, sometimes-unscheduled calendar silently corrupts the lag, exactly during the rare events (crises, closures) that also tend to be the periods a backtest cares most about getting right.`,
+    answer: `The fixed lag is only correct if your trading-day calendar matches the market's ACTUAL calendar, including unscheduled closures -- if your calendar library doesn't know about a weather-emergency shutdown, it keeps counting those closed days as trading days, miscounting the true lag by exactly that many days. Catch it by cross-checking your trading-day calendar against a maintained, exchange-specific calendar library or vendor-confirmed closure list, especially around known crisis periods.`,
+    python: `import pandas as pd
+from pandas.tseries.offsets import CustomBusinessDay
+from pandas.tseries.holiday import USFederalHolidayCalendar
+
+# generic calendar: has no idea about an unscheduled multi-day closure
+generic_bday = CustomBusinessDay(calendar=USFederalHolidayCalendar())
+
+# corrected calendar: the unscheduled closure dates added explicitly
+closure_dates = ["2012-10-29", "2012-10-30"]  # example emergency closure
+corrected_bday = CustomBusinessDay(
+    calendar=USFederalHolidayCalendar(),
+    holidays=closure_dates,
+)
+
+report_date = pd.Timestamp("2012-10-26")
+
+# "2 trading days later" computed on each calendar -- they disagree
+generic_available = report_date + 2 * generic_bday
+corrected_available = report_date + 2 * corrected_bday
+
+print("generic calendar says usable from:  ", generic_available.date())
+print("corrected calendar says usable from:", corrected_available.date())
+# the generic calendar undercounts the lag by exactly the closure days`,
+    trap: `Assuming a generic business-day calendar (just skipping weekends and standard federal holidays) is a safe enough approximation for reporting-lag math most of the time -- it is, right up until a genuine market-wide unscheduled closure happens, which is precisely the kind of rare, high-stakes period a careful PIT backtest most needs to get right.`,
+  },
 ];

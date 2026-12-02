@@ -4251,4 +4251,38 @@ print(round(z_stat, 2), round(p_val, 4))
     trap: `Treating a borderline-significant linear regression slope as the final word on "is there a trend" -- a non-linear but genuinely monotonic decay can produce a weak, barely-significant linear slope purely because a straight line is a poor fit to its true shape, understating how real the trend actually is.`,
     followUp: `What would you do differently if there were lots of tied monthly IC values (say, many months rounded to the same two-decimal IC)? (Use the tie-corrected variance formula for S -- ties reduce the number of informative pairwise comparisons, so the standard variance formula overstates the test's power unless it's adjusted downward for how many tied groups exist and their sizes.)`,
   },
+  {
+    id: "qr-stats-20261202-incremental-ic-nested-model-test",
+    module: "stats",
+    title: "Comparing two models' individual IC significance doesn't test whether a new feature adds incremental value",
+    difficulty: "hard",
+    question: `You already have a baseline model with a known IC (information coefficient -- the correlation between a signal's cross-sectional rank and the asset's forward return). You add one new feature and the augmented model's IC ticks up slightly. Is comparing the two ICs' individual significance levels the right way to decide whether the new feature actually added value?`,
+    thinking: `Testing each IC separately against zero answers "is this model's IC significantly different from zero," which is a different, weaker question than "did the second model add genuine incremental information beyond what the first already had." Two models can both have individually significant ICs while being almost entirely redundant -- the new feature might just be correlated with the old one and adding nothing new -- and comparing two separate p-values doesn't test that at all. What you actually want is a test of incremental value: regress forward returns on the baseline signal ALONE, then on baseline-plus-new-feature together, and test whether the new feature's own coefficient is significant once the baseline is already controlled for. This is the same logic as a nested-model F-test in regression: the question isn't "is each piece individually informative," it's "does the larger model explain significantly more than the smaller one already did."`,
+    answer: `No -- comparing the two models' individual IC significance tests only asks whether each is different from zero, not whether the new feature adds information BEYOND what the baseline already captures, since two correlated signals can both look individually significant while being largely redundant. Test incremental value directly: regress forward returns on baseline alone and on baseline-plus-new-feature, and check whether the new feature's coefficient remains significant with the baseline already in the model, the same logic as a nested-model F-test.`,
+    python: `import numpy as np
+import statsmodels.api as sm
+
+rng = np.random.default_rng(7)
+n = 2000
+baseline = rng.normal(size=n)
+# the new feature is MOSTLY just a noisy copy of baseline -- redundant,
+# not genuinely new information, even though it correlates with returns
+new_feature = 0.8 * baseline + rng.normal(scale=0.6, size=n)
+fwd_return = 0.03 * baseline + rng.normal(scale=1.0, size=n)
+
+# baseline-only model
+X_base = sm.add_constant(baseline)
+fit_base = sm.OLS(fwd_return, X_base).fit()
+
+# augmented model: baseline AND the new feature together
+X_aug = sm.add_constant(np.column_stack([baseline, new_feature]))
+fit_aug = sm.OLS(fwd_return, X_aug).fit()
+
+print("baseline coef p-value:                      ", round(fit_base.pvalues[1], 4))
+print("new feature's p-value WITH baseline controlled:", round(fit_aug.pvalues[2], 4))
+# the new feature's own p-value, once baseline is already in the model,
+# is what actually answers "did it add incremental value"`,
+    trap: `Running the new feature's IC test in isolation (ignoring the baseline entirely) and concluding it "works" because it's individually significant -- that conclusion says nothing about whether it's redundant with a signal you already have, which is the only question that matters for deciding whether to actually add it to a live model.`,
+    followUp: `If the new feature and the baseline are correlated but the new feature still carries real incremental information, will its p-value in the augmented regression necessarily be smaller than its own univariate IC's p-value? (Not necessarily -- controlling for a correlated baseline can either sharpen or dilute the new feature's apparent significance depending on the sign and strength of that correlation; it can look weaker in the augmented model than alone if the baseline absorbs some of the same variance, which is still the correct answer to "does it add value beyond the baseline," even though it feels counterintuitive.)`,
+  },
 ];

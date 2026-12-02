@@ -3987,4 +3987,29 @@ print(round(cumulative_twr, 4))`,
     trap: `Assuming NAV.pct_change() is a safe shortcut for "the strategy's return" just because it's one line of pandas -- it's only correct when NAV moves purely from investment performance; the instant your simulation (or a live fund) adds or removes capital between measurement dates, that line silently blends cash-flow timing into what's supposed to be a pure performance number.`,
     followUp: `Would this same bug show up if you instead tracked returns as a weight vector (position sizes as a fraction of capital) rather than a raw dollar NAV? (Less directly -- weight-based accounting already normalizes by current capital each period, so a contribution that's immediately redeployed pro-rata across existing weights doesn't distort the return the same way; the NAV-differencing bug specifically comes from working in raw dollars across a cash event, which is why many backtest engines prefer to reason in returns-and-weights space and only convert to dollar P&L at the reporting layer.)`,
   },
+  {
+    id: "qr-backtest-20261202-lookback-slice-off-by-one",
+    module: "backtest",
+    title: "iloc[i-20:i] vs iloc[i-19:i+1]: two 20-row windows, two different lookback definitions",
+    difficulty: "warmup",
+    question: `You compute a 20-day rolling feature manually with df["price"].iloc[i-20:i] inside a loop meant to avoid pandas' built-in rolling(). Does that slice include day i (today) in the 20-day window, or only the 20 days strictly before it?`,
+    thinking: `Python slice semantics are the whole answer here: iloc[i-20:i] is a half-open range, it includes the start index i-20 and excludes the stop index i, so it covers exactly the 20 rows from i-20 up to but NOT including i -- today's row is excluded. That's usually exactly what you want for a lookback feature meant to be known as of yesterday's close (no lookahead), but it's easy to get backwards: writing iloc[i-19:i+1] also gives you 20 rows, but THIS version DOES include today, a completely different (and for most live features, incorrect) definition. The fix for ever getting confused about this isn't memorizing slice arithmetic under pressure, it's checking a tiny concrete example: print the actual dates included and count them, rather than trusting the index arithmetic by eye, especially with an off-by-one this easy to get subtly wrong in either direction.`,
+    answer: `iloc[i-20:i] excludes day i -- it's 20 rows strictly before today, from i-20 up to but not including i, which is usually the right no-lookahead definition for a lookback feature. The easiest way to confirm you have the boundary right in practice is to print the actual slice on a small example and count or verify the dates, rather than trusting the arithmetic from memory.`,
+    python: `import pandas as pd
+
+prices = pd.Series(range(100, 130), index=pd.date_range("2026-01-01", periods=30))
+
+i = 25  # pretend "today" is the 25th row (0-indexed)
+
+# excludes today -- 20 rows strictly BEFORE day i
+lookback_no_today = prices.iloc[i - 20:i]
+print("window length:", len(lookback_no_today))             # 20
+print("last date in window:", lookback_no_today.index[-1])  # day i-1, not day i
+
+# includes today -- a different definition, 20 rows ENDING at day i
+lookback_with_today = prices.iloc[i - 19:i + 1]
+print("window length:", len(lookback_with_today))             # also 20
+print("last date in window:", lookback_with_today.index[-1])  # day i itself`,
+    trap: `Assuming two slices that both happen to produce "20 rows" must be the same 20 rows -- iloc[i-20:i] and iloc[i-19:i+1] are both length-20 windows but represent two different, one-day-shifted definitions of the lookback, and silently using the wrong one is exactly the kind of off-by-one that smuggles a day of lookahead into an otherwise careful hand-rolled rolling calculation.`,
+  },
 ];

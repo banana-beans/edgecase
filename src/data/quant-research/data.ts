@@ -4092,4 +4092,33 @@ print(df.head(3).to_dict(orient="records"))
     trap: `Assuming .T is a free, lossless reshape because "it's the same data, just rotated" -- it's only lossless when every column already shared one dtype; on a mixed-dtype frame it silently upcasts, and transposing back (.T.T) does NOT recover the original per-column dtypes, since the information about what each column used to be was already discarded on the first transpose.`,
     followUp: `Would calling df.to_numpy() directly (without transposing) have the same upcasting problem? (Yes, for the same underlying reason -- a single numpy array has one dtype for the whole array, so collapsing a mixed-dtype DataFrame into one ndarray forces the same common-dtype promotion; df.values and df.to_numpy() hit the identical issue, which is why pandas keeps per-column block storage internally instead of one ndarray.)`,
   },
+  {
+    id: "qr-data-20261202-coerce-datetime-errors",
+    module: "data",
+    title: "to_datetime's errors='coerce' silently hides which rows failed to parse",
+    difficulty: "warmup",
+    question: `You're parsing a vendor's trade_date column with pd.to_datetime(df["trade_date"]) and it raises ValueError on one malformed row out of two million. What's the quickest way to find out which rows are bad without just switching to errors="coerce" and moving on, and why is blindly coercing risky?`,
+    thinking: `errors="coerce" turns any unparseable value into NaT (pandas' null timestamp) without telling you which rows or how many -- it fixes the crash but hides the problem, and a single bad row quietly becomes a bad TIMESTAMP that participates in every downstream join, sort, and groupby like it's just "missing," masking whatever upstream parsing bug produced it in the first place. Before reaching for coerce as a permanent fix, you want visibility: parse into a new column and explicitly find rows that were non-null in the original string column but became null after coercion. Only treat "coerce" as an acceptable permanent choice once you've confirmed the bad rows are genuinely corrupt and that dropping or flagging them, with a logged count, is an acceptable outcome -- visibility first, cleanup second, never both silently in one line.`,
+    answer: `Don't jump to errors="coerce" as the fix -- parse into a NEW column with errors="coerce", then compare it against the original: any row where the original string is non-null but the parsed timestamp is NaT is a genuinely bad row, giving you its index and original value to inspect. Only after confirming how many rows are affected and why, decide whether to drop, fix, or flag them, and log the count so the failure doesn't disappear silently.`,
+    python: `import pandas as pd
+
+df = pd.DataFrame({"trade_date": ["2026-01-05", "2026-01-06", "not-a-date", "2026-01-08"]})
+
+# coerce into a separate column first -- never overwrite the raw field blind
+parsed = pd.to_datetime(df["trade_date"], errors="coerce")
+
+# a bad row is one that had a real string but parsed to NaT
+bad_mask = df["trade_date"].notna() & parsed.isna()
+bad_rows = df.loc[bad_mask]
+
+print("bad row count:", bad_mask.sum())
+print(bad_rows)
+
+# only now, with visibility into exactly what broke, decide the fix --
+# here we keep the parsed column and flag the rest for manual review
+df["trade_date_parsed"] = parsed
+df["needs_review"] = bad_mask`,
+    trap: `Running pd.to_datetime(..., errors="coerce") directly over the original column and reassigning it in place -- you get a clean-looking datetime column with no exception, but the bad row's original value is now gone forever, replaced by NaT, with no record of what it used to say or how many rows this happened to.`,
+    followUp: `If pd.to_datetime silently parsed a bad row to the WRONG date instead of raising or returning NaT (e.g. a transposed day/month that's still a valid calendar date), would the bad_mask check above catch it? (No -- that check only flags values that fail to parse at all; a value that's technically parseable but means something different than intended produces neither an exception nor a NaT, so this class of error needs a separate sanity check, like validating against an expected date range or a known reporting calendar, not a coercion-based null check.)`,
+  },
 ];

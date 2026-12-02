@@ -4063,4 +4063,33 @@ print(df[["date", "dirty_price", "naive_ret", "total_ret"]])
     trap: `Treating a bond price exactly like an equity price and differencing it directly -- unlike a stock, a bond's quoted price has a mechanical, sawtooth-shaped interest-accrual component built in by convention, so pct_change() on the raw field is measuring accrued-interest accumulation and reset, not just the market's reassessment of the bond's value.`,
     followUp: `Would this same sawtooth show up in a bond ETF's NAV-based price series? (Much less so -- a fund's NAV is typically already computed and reported net of this effect, since the fund accrues and distributes interest income separately from price appreciation; the sawtooth is specific to single-bond clean/dirty price quoting conventions, which is exactly why fixed-income total-return calculations need their own handling distinct from equities.)`,
   },
+  {
+    id: "qr-cleaning-20261202-spinoff-ex-date-price-not-yet-observable",
+    module: "cleaning",
+    title: "A spin-off's adjustment factor genuinely can't be computed until the child entity has a price -- not a bug, a timing gap",
+    difficulty: "hard",
+    question: `A parent company spins off a subsidiary. To back-adjust the parent's historical price series across the ex-date, you need the ratio of the new child entity's value to the combined pre-spin value -- which requires the child's opening or when-issued price on the ex-date itself. Your pipeline runs its end-of-day adjustment job a few hours after the parent's own close but BEFORE the child has started trading. What breaks, and how do you handle it?`,
+    thinking: `The adjustment factor for a spin-off, unlike a stock split, isn't a fixed ratio known in advance -- it depends on the MARKET's valuation of the new entity, which doesn't exist as a number until the child actually starts trading. If your adjustment job runs before that price exists, there is no sense in which "the correct adjustment factor" is even computable yet -- not a bug to patch, a genuine temporal ordering constraint, since the thing you need hasn't happened yet. Two honest options exist: defer the parent's adjustment by a day (accepting the parent's series is temporarily un-adjusted, fine as long as nothing downstream reads that date assuming it's final) or compute a provisional estimate from the child's earliest available print and explicitly version/revise it once a firmer price exists, so a backtest run today knows a later-settled value differs from what the pipeline emitted that day. Either way, pretending the factor was knowable at the moment of your job's run is the actual error -- the fix is making the delay or revision visible, not papering over it with a same-day placeholder treated as final.`,
+    answer: `The spin-off's adjustment factor genuinely isn't computable until the child trades, so running the job before that happens isn't a bug to silence -- it's a real data-availability gap. Either defer the parent's adjustment by a day and mark that date provisional, or compute a provisional factor from an early print and explicitly version/revise it once a firmer price exists, so any backtest knows which factor was actually available on which date rather than treating a same-day placeholder as final.`,
+    python: `import pandas as pd
+
+# the child's price doesn't exist yet at the time the EOD job runs on
+# the ex-date itself -- this is a genuine data gap, not a bug to patch
+child_price_available_date = pd.Timestamp("2026-03-11")  # one day late
+
+def adjustment_factor_as_of(as_of_date, child_price):
+    if as_of_date < child_price_available_date or child_price is None:
+        return None  # honestly: not yet computable, don't fake a number
+    combined_pre_spin = 150.00
+    return (combined_pre_spin - child_price) / combined_pre_spin
+
+# on the ex-date itself: factor is genuinely unknown -- mark it, don't guess
+factor_on_ex_date = adjustment_factor_as_of(pd.Timestamp("2026-03-10"), None)
+print("ex-date factor:", factor_on_ex_date)  # None -- correctly "not yet available"
+
+# one day later, the child has a real price -- now it's computable
+factor_next_day = adjustment_factor_as_of(pd.Timestamp("2026-03-11"), child_price=8.25)
+print("next-day factor:", round(factor_next_day, 5))`,
+    trap: `Filling in a "placeholder" adjustment factor of 1.0 (no adjustment) on the ex-date just so the pipeline doesn't error, and then forgetting to go back and overwrite it once the child's real price exists -- the parent's history silently stays unadjusted forever for that one critical date, understating the actual return investors experienced across the spin-off.`,
+  },
 ];
