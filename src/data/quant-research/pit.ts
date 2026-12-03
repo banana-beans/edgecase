@@ -4233,4 +4233,40 @@ print("corrected calendar says usable from:", corrected_available.date())
 # the generic calendar undercounts the lag by exactly the closure days`,
     trap: `Assuming a generic business-day calendar (just skipping weekends and standard federal holidays) is a safe enough approximation for reporting-lag math most of the time -- it is, right up until a genuine market-wide unscheduled closure happens, which is precisely the kind of rare, high-stakes period a careful PIT backtest most needs to get right.`,
   },
+  {
+    id: "qr-pit-20261203-purge-gap-must-cover-label-horizon-too",
+    module: "pit",
+    title: "A walk-forward purge gap sized only to the feature lookback still leaks -- the forward-return LABEL needs its own embargo",
+    difficulty: "hard",
+    question: `Your walk-forward split correctly purges a gap before each test fold sized to your longest feature's lookback window, so no feature straddles the train/test boundary. Your model's target, though, is a 10-trading-day-forward return. Is the feature-sized purge gap enough to make this split point-in-time safe, or is there a second leak hiding in the label itself?`,
+    thinking: `A purge gap sized to the feature lookback protects against one direction of leakage: a feature that looks BACKWARD from a training row shouldn't be built from data that falls inside the test period. But the forward-return label looks the OPPOSITE direction -- a training row dated 3 days before the test period starts, with a 10-day-forward label, has its target computed using prices up to 7 days INTO the test period. Training on that row means the model has effectively seen outcomes from inside the window it's later evaluated against, even though neither the row's date nor its feature values fall inside the test period at all. The purge needs to run in both directions: back from the test start by the longest feature lookback (protects features), AND forward from the test start by the label horizon, applied as an embargo on the END of the training window (protects against the label itself reading into the future you're testing on).`,
+    answer: `No -- the feature-lookback purge only protects against features reading backward into the test period; it says nothing about the label, which reads FORWARD. A training row dated just before the test period starts, with a 10-day-forward return as its target, has that target computed from prices extending days into the test window itself, so the model effectively trains on outcomes from inside the period it's later scored against. The training window needs an additional embargo at its end sized to the label horizon, not just the purge gap sized to the feature lookback -- the two protect against leaks in opposite directions and neither one substitutes for the other.`,
+    python: `import pandas as pd
+
+dates = pd.date_range("2026-01-01", periods=30, freq="B")
+df = pd.DataFrame({"date": dates, "feature": range(30)})
+
+test_start = dates[20]
+feature_lookback_days = 5
+label_horizon_days = 10
+
+# WRONG: purge only accounts for the feature's backward-looking lookback
+train_end_feature_only = test_start - pd.tseries.offsets.BDay(feature_lookback_days)
+train_wrong = df[df["date"] <= train_end_feature_only]
+
+# RIGHT: also embargo training rows whose forward label window would
+# extend into (or past) the test period -- purge by BOTH horizons
+train_end_with_label_embargo = test_start - pd.tseries.offsets.BDay(
+    feature_lookback_days + label_horizon_days
+)
+train_right = df[df["date"] <= train_end_with_label_embargo]
+
+print("test starts:                          ", test_start.date())
+print("feature-only purge keeps rows through:", train_wrong["date"].max().date())
+print("label-aware embargo keeps rows through:", train_right["date"].max().date())
+# the gap between the two is exactly the label horizon -- those extra
+# rows have a 10-day-forward label that already reads into the test set`,
+    trap: `Sizing the purge gap to "the longest lookback in the pipeline" and treating that as a single number covering every leak path -- a feature's lookback and a label's forward horizon are leaks in opposite temporal directions, and a purge gap large enough for one can be far too small (or simply pointed the wrong way) for the other.`,
+    followUp: `If you're predicting a 10-day-forward return but your embargo only accounts for 5 days because that's what the feature lookback happened to be, how would this bug actually show up in practice -- a crash, a wrong number, or something subtler? (Subtler and worse: nothing crashes, the backtest runs fine, and the model's walk-forward validation score comes back BETTER than its true live performance will be, because the last few training rows near each fold boundary are quietly informative about outcomes the test fold is supposed to be blind to.)`,
+  },
 ];

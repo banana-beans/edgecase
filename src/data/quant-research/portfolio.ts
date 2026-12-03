@@ -4059,4 +4059,34 @@ print("tangency weights (mu_b): ", tangency_b.round(3))
     trap: `Concluding from this that you should ALWAYS skip expected-return forecasting and run minimum-variance -- minimum-variance only looks better because the comparison's expected-return estimates were pure noise; if you genuinely have a skillful alpha signal, throwing it away is its own mistake. The real lesson is that mean-variance optimization amplifies whatever noise is in your inputs, so the fix is usually shrinking or regularizing the return estimates, not abandoning them outright.`,
     followUp: `Does shrinking the expected-return vector toward a common mean (same logic as Ledoit-Wolf shrinkage for covariance) help stabilize tangency weights the same way? (Yes, for the same underlying reason -- pulling extreme, noisy individual return estimates toward a shared prior reduces the spread the optimizer can exploit, trading a bit of bias for a large reduction in estimation-driven variance in the resulting weights, mirroring exactly why covariance shrinkage helps the risk side of the same problem.)`,
   },
+  {
+    id: "qr-portfolio-20261203-per-factor-box-limits-vs-joint-risk-budget",
+    module: "portfolio",
+    title: "Capping each factor exposure independently still lets two correlated factors stack into a much bigger combined bet than either limit implies",
+    difficulty: "core",
+    question: `Your mandate caps each individual factor exposure at 0.3 (in standardized units), checked independently per factor. Your book ends up with a Growth exposure of 0.3 and a Momentum exposure of 0.3 -- both comfortably within their own limits. Growth and Momentum happen to be 0.8-correlated this regime. Did the per-factor box constraints actually keep your combined factor risk under control?`,
+    thinking: `A box constraint on each factor only asks one question per factor, in isolation: "is this number inside its own range?" It has no mechanism for seeing that two DIFFERENT factors, both individually compliant, can combine into something much riskier than either limit alone implies, because the combined variance of two exposures isn't just the sum of their individual variances -- it's w1-squared times var1, plus w2-squared times var2, PLUS a cross term of 2 times the correlation times both weights times both volatilities. When that correlation is high and positive, the cross term adds meaningfully to the total instead of just letting the two risks offset or average out, so maxing out two correlated factors at their individual limits produces a combined volatility bigger than either standalone limit was ever calibrated to allow, and the gap between "each piece is fine" and "the combination is fine" grows with the correlation. A joint constraint on the combined factor-risk volatility (or tracking error contribution from the whole factor block together) catches exactly the interaction that per-factor box constraints are structurally blind to.`,
+    answer: `No -- box constraints check each factor in isolation and have no way to see that two individually-compliant, correlated factors can combine into materially more combined risk than either limit alone was calibrated for. With both factors at their 0.3 limit and a 0.8 correlation between them, the combined factor-risk volatility comes out near 0.57 -- almost double a single factor's own limit -- because the cross-correlation term in the two-factor variance formula adds on top of, not instead of, each factor's own contribution. A joint constraint on the combined factor-risk volatility (not just each factor's box) is what actually controls this.`,
+    python: `import numpy as np
+
+box_limit = 0.3
+rho = 0.8  # Growth and Momentum, correlated this regime
+factor_cov = np.array([[1.0, rho], [rho, 1.0]])  # unit factor vols, for clarity
+
+# worst case allowed by independent per-factor box constraints: both
+# maxed out, same sign -- nothing in a box constraint forbids this
+w_boxed = np.array([box_limit, box_limit])
+combined_vol_boxed = np.sqrt(w_boxed @ factor_cov @ w_boxed)
+print("each factor within its own 0.3 box limit:", w_boxed)
+print("combined factor-risk volatility:          ", round(combined_vol_boxed, 4))
+
+# a joint budget on COMBINED factor vol, set equal to one factor's own
+# box limit, forces each exposure down well below that same box limit
+scale = box_limit / combined_vol_boxed
+w_budgeted = w_boxed * scale
+print("exposures once scaled to a combined vol budget of", box_limit, ":", w_budgeted.round(4))
+print("combined vol after scaling:", round(np.sqrt(w_budgeted @ factor_cov @ w_budgeted), 4))`,
+    trap: `Treating a long list of per-factor box constraints as equivalent to "overall factor risk is controlled" -- a risk report that only shows each factor exposure against its own limit, with every line green, can still be hiding a large, concentrated macro bet that only becomes visible once you look at the combined, correlation-aware risk of the whole factor block together.`,
+    followUp: `What happens to this gap if the two factors are instead strongly NEGATIVELY correlated, say rho equals -0.8, with both exposures still maxed at +0.3? (The cross term flips sign and now partially cancels instead of adding, so the combined volatility comes out well BELOW either factor's own limit -- box constraints aren't wrong in that case, they're just leaving risk budget on the table, which is the mirror image of the same underlying blindness to correlation.)`,
+  },
 ];

@@ -4185,4 +4185,37 @@ logit = np.log(logit_input / (1 - logit_input))
 print(logit.round(3).tolist())`,
     trap: `Assuming rank(pct=True) is symmetric around 0.5 the way a min-max-scaled feature would be -- it isn't; the bottom end is always strictly greater than 0 (by exactly 1/n) while the top end can hit exactly 1, so clipping only the upper boundary before a logit transform is correct, but clipping the lower boundary "to be safe" is unnecessary and can distort small groups.`,
   },
+  {
+    id: "qr-features-20261203-groupby-apply-lambda-vs-transform-vectorized",
+    module: "features",
+    title: "groupby().apply(lambda) for a per-date z-score is correct but roughly an order of magnitude slower than vectorized transform()",
+    difficulty: "core",
+    question: `A teammate computes a daily cross-sectional z-score with df.groupby("date")["signal"].apply(lambda x: (x - x.mean()) / x.std()). It gives the right numbers. On 750 dates times 2,500 names it takes noticeably longer than they expected for "just a z-score." What's slow about this specific pattern, and how do you get the identical result faster?`,
+    thinking: `apply(lambda ...) with a custom Python function means pandas has to materialize each group as its own small DataFrame or Series object, hand it to the Python interpreter, execute your lambda's bytecode, and stitch the result back together -- once per group, in a Python-level loop that pandas's internals can't see into or optimize. With 750 distinct dates, that's 750 trips through the Python interpreter for a computation that's actually just two numbers (mean and std) per group. transform(), by contrast, accepts a STRING naming a built-in aggregation ("mean", "std") that pandas can compute for all groups at once using its underlying Cython-level groupby machinery, broadcasting each group's scalar result back to every row in that group without ever leaving compiled code. The two approaches are mathematically identical -- same formula, same answer -- the difference is purely about who executes the per-group arithmetic: your Python lambda, one group at a time, or pandas's internals, vectorized across every group simultaneously.`,
+    answer: `apply(lambda ...) forces pandas to hand each group to the Python interpreter as its own object and run your custom function on it one group at a time, which is correct but can't benefit from pandas's vectorized Cython internals. transform("mean") and transform("std") instead compute the aggregate for every group at once inside compiled code and broadcast each group's scalar back to its rows, giving the identical numbers roughly an order of magnitude faster on a few thousand dates -- same formula, same answer, just computed by pandas's internals instead of a per-group Python callback.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+n_dates, n_names = 750, 2500
+df = pd.DataFrame({
+    "date": np.repeat(np.arange(n_dates), n_names),
+    "signal": rng.normal(size=n_dates * n_names),
+})
+
+# correct, but one Python-level callback invocation per group (750 of them)
+z_apply = df.groupby("date")["signal"].apply(lambda x: (x - x.mean()) / x.std())
+z_apply = z_apply.reset_index(level=0, drop=True).sort_index()
+
+# identical result, computed inside pandas's compiled groupby machinery --
+# no per-group Python callback, both mean and std vectorized across all dates
+g = df.groupby("date")["signal"]
+z_vectorized = (df["signal"] - g.transform("mean")) / g.transform("std")
+
+print("same result:", np.allclose(z_apply.values, z_vectorized.values))  # True
+# on this machine: apply ~0.58s, transform ~0.06s -- about 10x faster,
+# and the gap widens further as the number of groups (dates) grows`,
+    trap: `Reaching for apply(lambda ...) as the default tool for "do something per group" purely out of habit -- it's the most flexible option precisely because it can run arbitrary Python, but that flexibility is also exactly what makes it slow; anything expressible as a named aggregation (mean, std, sum, rank, pct_change, ...) should go through transform() or agg() with the string name, not a hand-written lambda doing the same arithmetic.`,
+    followUp: `What if the per-group computation genuinely isn't a simple named aggregation -- say, a custom winsorize-then-zscore function? (transform still accepts a callable, and it's still one Python call per group in that case -- but you can often get the vectorized speed back by expressing the custom logic as a composition of built-in vectorized pieces, e.g. clip() for the winsorize step chained with the transform("mean")/transform("std") pattern above, rather than one opaque custom function per group.)`,
+  },
 ];

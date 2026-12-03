@@ -4285,4 +4285,40 @@ print("new feature's p-value WITH baseline controlled:", round(fit_aug.pvalues[2
     trap: `Running the new feature's IC test in isolation (ignoring the baseline entirely) and concluding it "works" because it's individually significant -- that conclusion says nothing about whether it's redundant with a signal you already have, which is the only question that matters for deciding whether to actually add it to a live model.`,
     followUp: `If the new feature and the baseline are correlated but the new feature still carries real incremental information, will its p-value in the augmented regression necessarily be smaller than its own univariate IC's p-value? (Not necessarily -- controlling for a correlated baseline can either sharpen or dilute the new feature's apparent significance depending on the sign and strength of that correlation; it can look weaker in the augmented model than alone if the baseline absorbs some of the same variance, which is still the correct answer to "does it add value beyond the baseline," even though it feels counterintuitive.)`,
   },
+  {
+    id: "qr-stats-20261203-pairwise-correlation-matrix-not-psd",
+    module: "stats",
+    title: "A correlation matrix built from pairwise-complete observations on ragged histories isn't guaranteed to be a valid correlation matrix at all",
+    difficulty: "warmup",
+    question: `You compute df.corr() across 8 names where each one has its own ragged history of missing days (different listing dates, different data gaps), so every pairwise correlation is calculated from a different, only partially-overlapping subset of dates -- that's pandas's default "pairwise complete observations" behavior. Can you always hand this matrix to a mean-variance optimizer or a risk model the same way you would a correlation matrix computed from one shared, complete sample?`,
+    thinking: `A valid correlation (or covariance) matrix has a structural property called positive semi-definiteness: for ANY vector of portfolio weights, w transpose times the matrix times w must come out non-negative, because that quantity is a variance, and variance can't be negative. This property is guaranteed automatically when every pairwise correlation is computed from the SAME shared sample -- the matrix is mathematically constructed from one consistent set of observations, which forces internal consistency between all the pairwise numbers. Pairwise-complete-observations breaks that guarantee: correlation(A,B) might come from dates 1-40, correlation(B,C) from dates 30-70, and correlation(A,C) from dates 50-90 -- three numbers each individually a legitimate correlation, but computed from three different samples with no requirement that they be mutually consistent with any single underlying joint distribution. Stitch enough of these together and you can get a matrix with a negative eigenvalue, which means there's some portfolio of these names for which the matrix predicts negative variance -- a mathematical impossibility that will produce nonsensical or outright broken results the moment an optimizer tries to use it.`,
+    answer: `No -- pairwise-complete-observations computes each entry from a different, independently-chosen subset of overlapping dates, so there's no guarantee the resulting matrix is internally consistent with any single joint distribution. Stack enough ragged histories together and you can get a matrix with a negative eigenvalue, meaning it implies negative variance for some portfolio -- mathematically impossible, and it will break or silently corrupt anything downstream that assumes a valid covariance structure, like a mean-variance optimizer. Check with np.linalg.eigvalsh before using it, and if it fails, either restrict to a common complete-case window or shrink the matrix toward a well-conditioned target (e.g. the identity) until the smallest eigenvalue clears zero.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(16)
+n, k = 25, 8
+df = pd.DataFrame(rng.normal(size=(n, k)), columns=[f"T{i}" for i in range(k)])
+mask = rng.random((n, k)) < 0.5
+df = df.mask(mask)  # each name has its own ragged history of missing days
+
+corr = df.corr(min_periods=5)  # pandas default: pairwise-complete observations
+eigenvalues, eigenvectors = np.linalg.eigh(corr.values)
+print("min eigenvalue:", round(eigenvalues[0], 4))  # negative -- not valid
+
+# the eigenvector of that negative eigenvalue is a set of "portfolio weights"
+# for which this matrix predicts a NEGATIVE variance -- nonsensical
+worst = eigenvectors[:, 0]
+print("implied variance:", round(worst @ corr.values @ worst, 4))
+
+# fix: shrink toward the identity until the smallest eigenvalue clears zero
+alpha = 0.0
+while eigenvalues[0] < 1e-8 and alpha < 1.0:
+    alpha += 0.01
+    shrunk = (1 - alpha) * corr.values + alpha * np.eye(k)
+    eigenvalues = np.linalg.eigvalsh(shrunk)
+print("shrinkage needed:", round(alpha, 2), "-> min eigenvalue:", round(eigenvalues[0], 4))`,
+    trap: `Assuming df.corr() always hands back something that qualifies as a "correlation matrix" just because every individual entry is a legitimate number between -1 and 1 -- the entries being individually valid says nothing about whether the matrix as a whole is internally consistent, and that global consistency is exactly what pairwise-complete observations doesn't guarantee.`,
+    followUp: `Why doesn't this problem show up with a single shared, complete-case sample (drop any date where ANY name is missing, then compute one correlation matrix from what's left)? (Because every entry is then computed from the identical set of observations, which forces the matrix to be the Gram-matrix-like structure that's automatically positive semi-definite -- the tradeoff is that a complete-case window can throw away most of your history if even one name has sparse data, which is exactly why pairwise estimation is tempting in the first place.)`,
+  },
 ];

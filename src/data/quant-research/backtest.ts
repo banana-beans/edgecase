@@ -4012,4 +4012,41 @@ print("window length:", len(lookback_with_today))             # also 20
 print("last date in window:", lookback_with_today.index[-1])  # day i itself`,
     trap: `Assuming two slices that both happen to produce "20 rows" must be the same 20 rows -- iloc[i-20:i] and iloc[i-19:i+1] are both length-20 windows but represent two different, one-day-shifted definitions of the lookback, and silently using the wrong one is exactly the kind of off-by-one that smuggles a day of lookahead into an otherwise careful hand-rolled rolling calculation.`,
   },
+  {
+    id: "qr-backtest-20261203-total-return-strategy-vs-price-return-benchmark",
+    module: "backtest",
+    title: "Marking the strategy leg in total-return terms but the benchmark in price-return terms manufactures alpha out of the dividend yield gap alone",
+    difficulty: "hard",
+    question: `Your long-only equity strategy's NAV is built from total-return prices (dividends reinvested), which is standard and correct for measuring the strategy's own realized return. You compare it against a benchmark index pulled from a PRICE-return data feed (no dividends). Over a multi-year backtest, your strategy shows a consistent few percent a year of "alpha" over the benchmark even when its holdings closely track the index. Is that real skill?`,
+    thinking: `Total-return and price-return are measuring two different things by construction, not two competing estimates of the same thing: total return equals price appreciation PLUS reinvested dividends, while price return captures only the first piece. If your strategy's holdings are economically similar to the benchmark's, the two should track closely in price-return terms, but they can't track closely when one series has quietly added a dividend yield's worth of extra return and the other hasn't -- that gap is just the accounting difference between the two return definitions, with nothing to do with security selection or timing skill. A broad equity index yielding roughly 2% a year will mechanically show close to 2% a year of "outperformance" against its own price-return cousin, every single year, regardless of what the portfolio manager actually did. The fix is a convention check, not a performance question: use total-return data (or price-return data) consistently on BOTH legs of any comparison, never a mix.`,
+    answer: `Not necessarily, and probably not -- total return (price plus reinvested dividends) and price return (price only) are different accounting definitions, not two measurements of the same underlying skill, so comparing a total-return strategy NAV against a price-return benchmark bakes in the dividend yield gap as apparent alpha before any actual security selection or timing is considered. A broad-market dividend yield of roughly 2% a year will mechanically show up as about 2% a year of "outperformance" against a price-return benchmark, every year, with zero skill involved. Fix it by using the same return convention -- total-return or price-return, consistently -- on both legs of the comparison.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(1)
+n_days = 252 * 3
+dates = pd.date_range("2024-01-01", periods=n_days, freq="B")
+
+# one true underlying price path, shared by both legs
+price_return = pd.Series(rng.normal(0.0003, 0.01, n_days), index=dates)
+price_index = (1 + price_return).cumprod()
+
+dividend_yield_annual = 0.02  # a plain broad-equity dividend yield
+daily_div = dividend_yield_annual / 252
+
+# the strategy's OWN nav correctly uses total return (price + dividends)
+strategy_nav = (1 + price_return + daily_div).cumprod()
+
+# but the benchmark is pulled from a PRICE-return index feed (no dividends)
+benchmark_price_nav = price_index
+
+strategy_cagr = strategy_nav.iloc[-1] ** (252 / n_days) - 1
+benchmark_cagr = benchmark_price_nav.iloc[-1] ** (252 / n_days) - 1
+print("strategy CAGR (total-return):      ", round(strategy_cagr, 4))
+print("benchmark CAGR (price-return only):", round(benchmark_cagr, 4))
+print("'alpha', entirely from the dividend-yield gap:", round(strategy_cagr - benchmark_cagr, 4))
+# comes out close to the 2% dividend yield assumed above -- not skill`,
+    trap: `Treating a positive number in an "alpha vs benchmark" column as self-evidently good news without first checking that both legs of the comparison were pulled from data feeds using the SAME return convention -- a consistent total-return-vs-price-return mismatch produces a steady, believable-looking outperformance number that will survive casual review for a long time before anyone checks where it's actually coming from.`,
+    followUp: `Would this same mismatch show up as a Sharpe ratio difference, or only in the raw return comparison? (Both, but less dramatically in Sharpe -- the dividend gap adds roughly the same small positive drift every day, which barely changes volatility, so it inflates both mean return and, to a lesser extent, Sharpe; it's most visible and most misleading in the raw CAGR or "alpha vs benchmark" comparison, which is usually the number that gets reported first.)`,
+  },
 ];

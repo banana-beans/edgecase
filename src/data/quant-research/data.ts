@@ -4121,4 +4121,36 @@ df["needs_review"] = bad_mask`,
     trap: `Running pd.to_datetime(..., errors="coerce") directly over the original column and reassigning it in place -- you get a clean-looking datetime column with no exception, but the bad row's original value is now gone forever, replaced by NaT, with no record of what it used to say or how many rows this happened to.`,
     followUp: `If pd.to_datetime silently parsed a bad row to the WRONG date instead of raising or returning NaT (e.g. a transposed day/month that's still a valid calendar date), would the bad_mask check above catch it? (No -- that check only flags values that fail to parse at all; a value that's technically parseable but means something different than intended produces neither an exception nor a NaT, so this class of error needs a separate sanity check, like validating against an expected date range or a known reporting calendar, not a coercion-based null check.)`,
   },
+  {
+    id: "qr-data-20261203-whitespace-case-join-key-silent-miss",
+    module: "data",
+    title: "Joining on a string ticker key with stray whitespace or inconsistent case silently drops matches to NaN, no error anywhere",
+    difficulty: "core",
+    question: `Your trades table has a "ticker" column typed into a live order-management system -- some values arrive as "AAPL", others as "aapl" or "MSFT " with a trailing space, depending on which upstream desk entered them. You left-join this table against a clean reference table of sector classifications on "ticker". No error, no warning -- but a chunk of rows come back with sector equal to NaN. What's actually happening, and how do you fix it?`,
+    thinking: `A string join key is compared for EXACT equality -- "AAPL", "aapl", and "MSFT " (trailing space) are three different strings to merge(), even though a human reading the column instantly sees they mean the same two securities. This isn't a bug in merge() at all: it matched every byte-for-byte identical key correctly, and a left join is specifically designed to keep every left row regardless of match, filling NaN on the right side instead of raising when nothing lines up. That design choice is exactly what makes this dangerous -- there is no exception anywhere in the stack pointing at the problem, just a result that looks like ordinary missing data. The fix is to normalize the join key on BOTH sides before joining, not after: strip whitespace and standardize case, then explicitly verify by checking whether the count of newly-NaN rows actually drops to zero, rather than assuming a clean-looking merge call means a clean join.`,
+    answer: `A string join key must match byte-for-byte, so "AAPL", "aapl", and "MSFT " (trailing space) are three distinct keys to merge() even though they're the same security -- the left join silently fills NaN for every row whose intent didn't survive as an exact string match, and nothing errors because that's exactly what a left join with no match is supposed to do. Fix it by normalizing the key on both sides before joining with .str.strip().str.upper() (or equivalent), then confirm by checking that the count of NaN right-side rows actually drops to zero afterward.`,
+    python: `import pandas as pd
+
+trades = pd.DataFrame({
+    "ticker": ["AAPL", "MSFT ", "NVDA", "aapl"],
+    "qty": [500, -200, 300, 150],
+})
+ref = pd.DataFrame({
+    "ticker": ["AAPL", "MSFT", "NVDA"],
+    "sector": ["Tech", "Tech", "Tech"],
+})
+
+# looks completely fine -- no error, no warning
+merged = pd.merge(trades, ref, on="ticker", how="left")
+print(merged)
+print("unmatched rows:", merged["sector"].isna().sum())  # 2, hiding in plain sight
+
+# normalize the join key on BOTH sides before merging, not after
+clean_key = trades["ticker"].str.strip().str.upper()
+merged_fixed = pd.merge(trades.assign(ticker=clean_key), ref, on="ticker", how="left")
+print(merged_fixed)
+print("unmatched rows after cleanup:", merged_fixed["sector"].isna().sum())  # 0`,
+    trap: `Assuming a left join's zero-error, zero-warning behavior means the join "worked". A left join is specifically designed to tolerate unmatched rows by filling NaN, so the absence of any error is not evidence the keys actually matched correctly -- always check the count of newly-NaN right-side columns against zero, especially right after an upstream system change, not just that the row count didn't shrink.`,
+    followUp: `What if the reference table itself has two rows for "AAPL" -- an old listing and a current one -- once you've cleaned up casing and whitespace? (Now you've traded a silent miss for a silent many-to-one row explosion; pass validate="many_to_one" to merge() so a duplicate key on the reference side raises immediately instead of quietly duplicating trade rows.)`,
+  },
 ];

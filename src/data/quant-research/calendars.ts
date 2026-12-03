@@ -3911,4 +3911,31 @@ print("with the one-off exception:   ", list(window_fixed.date))
     trap: `Treating a one-off closure as a reason to abandon the maintained calendar library entirely and hardcode your own full holiday list -- you lose all the rule-based correctness (weekday offsets, observance rules) the library already gives you for free, just to fix a single exceptional date that holidays= could have patched in one line.`,
     followUp: `If you accumulate several one-off exceptions over the years, should they live as a hardcoded list in the calendar-construction code, or somewhere else? (Generally somewhere else -- a small versioned config file or table of known exceptions, reviewed and appended to as they occur, so the exception list has its own audit trail separate from the code that builds the calendar, and isn't buried inside a function argument that's easy to forget was ever edited.)`,
   },
+  {
+    id: "qr-calendars-20261203-resample-origin-session-anchor",
+    module: "calendars",
+    title: "resample()'s default midnight anchor misaligns an off-round intraday bar size from the session's actual open",
+    difficulty: "warmup",
+    question: `You're building 13-minute intraday bars from tick data for a US equity -- 13 minutes chosen deliberately, so your bar boundaries don't line up with the swarm of traders using round 5- or 15-minute bars. You call ticks.resample("13min").sum() on data starting right at the 9:30am open. The first bar in the output looks wrong: short, and it reports way fewer ticks than the others. What is resample() actually doing, and how do you anchor the bins to the session open instead?`,
+    thinking: `resample() needs some reference point in time to decide where its bin edges fall, and by default that reference is midnight -- it counts forward in fixed-size steps from 00:00:00 that day, regardless of when your actual data starts. For bar sizes like 5, 15, or 30 minutes, this default is invisible, because those sizes divide evenly into the 570 minutes between midnight and the 9:30 open, so a midnight-anchored grid happens to land exactly on 9:30 anyway. 13 minutes does NOT divide 570 evenly, so the midnight-anchored grid places a bin edge partway between 9:17 and 9:30, and your "first bar" is really a partial window that only catches whatever few minutes of real trading fall before the next edge. The fix is the origin parameter: pass the session's own open timestamp as origin, which tells resample() to start counting bins from there instead of from midnight.`,
+    answer: `resample() anchors its bin grid to midnight by default, counting forward in fixed steps from 00:00:00 -- invisible for bar sizes like 5 or 15 minutes that happen to divide evenly into the 570 minutes from midnight to the 9:30 open, but 13 minutes doesn't, so the midnight-anchored grid places an edge misaligned with the open and your first bar is a short, partial window. Pass origin=<session open timestamp> to resample() so the bin grid starts counting from the actual open instead of midnight.`,
+    python: `import pandas as pd
+
+idx = pd.date_range("2026-01-05 09:30:00", "2026-01-05 10:10:00", freq="1min")
+ticks = pd.Series(1, index=idx)  # one trade per minute, for clarity
+
+# default: bins anchored to midnight -- invisible for round bar sizes,
+# but 13 minutes doesn't divide 570 minutes (midnight to 9:30) evenly
+default_bins = ticks.resample("13min").sum()
+print(default_bins)
+# first bin is dated 09:19 and only holds 2 ticks -- it's the tail end
+# of a bin that started before trading data even existed that day
+
+# anchor the bin grid to the session's own open instead of midnight
+anchored_bins = ticks.resample("13min", origin="2026-01-05 09:30:00").sum()
+print(anchored_bins)
+# every bin before the last is a full, clean 13-minute window from the open`,
+    trap: `Assuming a fixed bar size is self-evidently well-defined without asking "anchored to what clock?" -- the same 13-minute bar size produces two different sets of bin boundaries depending on the origin, and only one of them actually represents 13 minutes of real trading starting from the open.`,
+    followUp: `Does the same misalignment risk apply to daily resampling across different exchange sessions in the same study -- say, aggregating US and Japanese equity ticks into "daily" bars with a single resample("1D") call? (Yes, and worse -- "1D" anchors to midnight UTC by default, which falls in the middle of the US trading day, so each exchange needs its own origin or its ticks need to be grouped by that exchange's own session date before any resampling happens.)`,
+  },
 ];

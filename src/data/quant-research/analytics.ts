@@ -4041,4 +4041,44 @@ print("Sharpe from weekly-sampled NAV: ", round(sharpe_weekly, 3))
 # was never the problem; the sampling frequency itself threw away information`,
     trap: `Treating "use sqrt(52) instead of sqrt(252)" as the complete fix once you've noticed the data is weekly -- it's a necessary correction, but believing it makes the weekly-derived Sharpe directly comparable to a daily-derived one for the same underlying daily-trading strategy ignores that the two numbers can be measuring genuinely different amounts of captured risk, not just different units.`,
   },
+  {
+    id: "qr-analytics-20261203-high-water-mark-fee-path-dependency",
+    module: "analytics",
+    title: "Two performance-fee structures can crystallize different net Sharpe ratios from the identical gross return path",
+    difficulty: "warmup",
+    question: `A fund returns +25%, then -15%, then +10% over three years gross, with a 20% performance fee. One fee structure charges 20% of any year where NAV went up, regardless of the prior peak. Another -- the standard "high-water mark" (HWM) structure -- only charges 20% of NAV gains above the fund's all-time peak NAV. Do these two structures hand the investor the same net return path, given the identical gross numbers?`,
+    thinking: `Trace the NAV, not just the headline return. Gross NAV after year 1 is 1.25 (a new high-water mark). After year 2's -15%, gross NAV is 1.0625 -- underwater relative to the 1.25 peak. Year 3's +10% brings gross NAV to roughly 1.17, which is a real gain in dollar terms but STILL below the original 1.25 peak. A fee structure with no memory of the prior peak sees "year 3 was positive" and charges 20% of that year's gain regardless. A true high-water-mark structure asks a different question entirely: is the fund's NAV, after this year's performance, above the highest NAV it has EVER achieved? Since 1.17 is still below 1.25, the HWM structure correctly charges zero fee in year 3 -- the investor hasn't yet been made whole, so there's nothing above the prior high to take a cut of. The non-HWM structure charges a fee anyway, purely because the year itself was green, which quietly takes a bite out of an investor who is still recovering from the prior loss and hasn't actually received a new all-time high.`,
+    answer: `No -- even though the gross path is identical, a fee structure with no memory of the prior peak charges its 20% on any positive year, including year 3, when the fund gained 10% but was still recovering from year 2's loss and hadn't yet cleared its original all-time-high NAV. A true high-water-mark structure charges zero in that same year, because NAV is still below the prior peak, so there's no gain above the high-water mark to take a fee from. Same gross numbers, genuinely different net return path and net Sharpe ratio handed to the investor -- the fee structure itself is path-dependent even when the underlying strategy's gross performance is fixed.`,
+    python: `import pandas as pd
+
+gross_annual_returns = [0.25, -0.15, 0.10]
+fee_rate = 0.20
+
+# Method A: fee on any positive YEAR, with no memory of the prior peak
+net_nav_a, nav = [1.0], 1.0
+for r in gross_annual_returns:
+    year_gain = nav * r
+    fee = fee_rate * year_gain if year_gain > 0 else 0.0
+    nav = nav * (1 + r) - fee
+    net_nav_a.append(nav)
+
+# Method B: fee only on NAV gains above the running ALL-TIME high-water mark
+net_nav_b, nav, hwm = [1.0], 1.0, 1.0
+for r in gross_annual_returns:
+    nav_before_fee = nav * (1 + r)
+    profit_above_hwm = max(0.0, nav_before_fee - hwm)
+    nav = nav_before_fee - fee_rate * profit_above_hwm
+    hwm = max(hwm, nav)
+    net_nav_b.append(nav)
+
+print("net NAV, fee ignores high-water mark:  ", [round(v, 4) for v in net_nav_a[1:]])
+print("net NAV, fee respects high-water mark: ", [round(v, 4) for v in net_nav_b[1:]])
+ret_a, ret_b = pd.Series(net_nav_a).pct_change().dropna(), pd.Series(net_nav_b).pct_change().dropna()
+print("net Sharpe (no-HWM fee):      ", round(ret_a.mean() / ret_a.std(), 3))
+print("net Sharpe (HWM-protected fee):", round(ret_b.mean() / ret_b.std(), 3))
+# year 3's net NAV differs (1.1016 vs 1.122) purely from fee mechanics --
+# the HWM structure passes through the full recovery year with zero fee`,
+    trap: `Evaluating a fund's gross Sharpe ratio and assuming it tells you anything about what the INVESTOR actually experienced -- the fee structure's path-dependency (whether it has memory of a prior peak) can change the net return series, and therefore the net Sharpe, independent of anything the portfolio manager did differently.`,
+    followUp: `What happens to a non-HWM fee structure's bite during a long, multi-year recovery from a big drawdown -- does it get better or worse than this three-year example suggests? (Worse -- every single up-year along a slow, multi-year climb back to the old peak gets charged a fee under a no-memory structure, compounding the drag across the whole recovery, while a true HWM structure charges nothing at all until the fund actually clears its old high, however many years that takes.)`,
+  },
 ];

@@ -4092,4 +4092,35 @@ factor_next_day = adjustment_factor_as_of(pd.Timestamp("2026-03-11"), child_pric
 print("next-day factor:", round(factor_next_day, 5))`,
     trap: `Filling in a "placeholder" adjustment factor of 1.0 (no adjustment) on the ex-date just so the pipeline doesn't error, and then forgetting to go back and overwrite it once the child's real price exists -- the parent's history silently stays unadjusted forever for that one critical date, understating the actual return investors experienced across the spin-off.`,
   },
+  {
+    id: "qr-cleaning-20261203-outlier-inflates-its-own-zscore-threshold",
+    module: "cleaning",
+    title: "A single fat-finger print inflates the very standard deviation used to flag it, understating its own z-score",
+    difficulty: "hard",
+    question: `You scan a stock's daily returns for data errors by flagging anything beyond 5 standard deviations from the mean. A known fat-finger print -- a single day that's really a typo, not a real move -- comes back with a z-score of only about 7.5. That clears your threshold, but less comfortably than you'd expect for an obvious typo sitting in 60 days of otherwise calm, quiet returns. What's going on, and what's the more robust fix?`,
+    thinking: `Mean and standard deviation are themselves computed FROM the same data you're trying to screen, which creates a feedback loop: the one wild outlier you're trying to detect also drags the mean toward itself and, much more severely, inflates the standard deviation, since squaring a big deviation in the variance formula makes a single extreme point dominate the sum. The threshold you're comparing against is measured in units that the outlier itself corrupted -- so the detector's yardstick gets longer exactly when you need it to stay short, and a print that should look like 50+ sigma in a clean world instead limps in around 7 or 8. The standard fix is to swap in robust statistics that don't let one point dominate: use the median instead of the mean, and the median absolute deviation (MAD) instead of the standard deviation, scaled by 0.6745 so it's comparable to a normal-distribution sigma. Neither statistic moves much when you change one point out of sixty, so the outlier's score comes out looking like what it actually is.`,
+    answer: `Mean and standard deviation are computed from the same sample you're screening, so the one outlier you want to catch also drags the mean toward itself and inflates the standard deviation (squaring in the variance formula lets one extreme point dominate), which stretches the very yardstick used to judge it -- the detector's threshold gets corrupted by the thing it's trying to detect, so an obvious typo can limp in around z equals 7 or 8 instead of screaming. Swap in robust statistics instead: the median (barely moved by one point) and the median absolute deviation, scaled by 0.6745 to be comparable to a normal sigma, neither of which a single extreme print can meaningfully drag around.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(3)
+returns = pd.Series(rng.normal(0, 0.01, 60))
+returns.iloc[30] = 0.45  # one fat-finger print, far outside any normal daily move
+
+# naive: mean/std computed from the SAME sample the outlier corrupted
+z_naive = (returns - returns.mean()) / returns.std()
+
+# robust: median and median absolute deviation barely move for one bad point;
+# 0.6745 rescales MAD to be comparable to a normal distribution's sigma
+mad = (returns - returns.median()).abs().median()
+z_robust = 0.6745 * (returns - returns.median()) / mad
+
+print("naive z at the bad print:        ", round(z_naive.iloc[30], 2))
+print("naive z, next-largest move elsewhere:", round(z_naive.drop(30).abs().max(), 2))
+print("robust z at the bad print:        ", round(z_robust.iloc[30], 2))
+# the naive score (~7.5) barely clears a 5-sigma bar; the robust score (~50+)
+# isn't close to ambiguous -- same data, same day, very different verdict`,
+    trap: `Treating "it cleared the 5-sigma threshold" as reassurance that the detector is working well, rather than as a warning sign on its own -- a genuinely obvious, isolated bad print should score as wildly extreme, and a borderline score on an otherwise-calm series is itself evidence that the yardstick measuring it has been contaminated by the thing it's measuring.`,
+    followUp: `Does this self-contamination problem get better or worse if there are TWO fat-finger prints in the same 60-day window instead of one? (Worse for the naive mean/std version -- two outliers inflate the variance even further, potentially masking each other's z-scores -- while MAD stays robust up to nearly 50% contamination of the sample, so the robust version degrades far more gracefully.)`,
+  },
 ];
