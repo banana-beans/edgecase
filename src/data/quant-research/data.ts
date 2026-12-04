@@ -4153,4 +4153,33 @@ print("unmatched rows after cleanup:", merged_fixed["sector"].isna().sum())  # 0
     trap: `Assuming a left join's zero-error, zero-warning behavior means the join "worked". A left join is specifically designed to tolerate unmatched rows by filling NaN, so the absence of any error is not evidence the keys actually matched correctly -- always check the count of newly-NaN right-side columns against zero, especially right after an upstream system change, not just that the row count didn't shrink.`,
     followUp: `What if the reference table itself has two rows for "AAPL" -- an old listing and a current one -- once you've cleaned up casing and whitespace? (Now you've traded a silent miss for a silent many-to-one row explosion; pass validate="many_to_one" to merge() so a duplicate key on the reference side raises immediately instead of quietly duplicating trade rows.)`,
   },
+  {
+    id: "qr-data-20261204-groupby-dropna-silent-group-drop",
+    module: "data",
+    title: "groupby()'s dropna=True default silently discards NaN group keys",
+    difficulty: "core",
+    question: `You're computing mean daily return by sector for a universe that includes a few newly-listed names whose sector field hasn't been backfilled yet -- it's NaN. After running df.groupby("sector")["ret"].mean(), the row counts don't add up: the sum of group sizes is less than len(df). What happened, and how do you fix it?`,
+    thinking: `groupby's default behavior is to treat a missing group key as "not assignable to any group" and drop those rows before aggregation ever runs -- not fold them into their own group, not raise, just quietly exclude them. That's a reasonable default when NaN really means "doesn't belong to any category," but it's dangerous when NaN actually means "not yet classified," because the rows don't disappear from your downstream universe, only from this one summary -- so a sector-mean report, a coverage check, and a portfolio weight calc can each see a different row count from the same DataFrame without any of them erroring. Before trusting any groupby output, compare its total row count (or the sum of .size()) against len(df), and separately decide whether an unclassified name should get its own explicit "Unknown" bucket rather than vanishing.`,
+    answer: `By default, groupby drops every row whose group key is NaN before aggregating, so newly-listed names with no sector yet simply disappear from the sector-mean output with no warning. Pass dropna=False to groupby to keep them as their own explicit NaN group, or better, fillna a sentinel like "Unknown" first so the missing-sector names surface as a visible bucket instead of a silent gap.`,
+    python: `import pandas as pd
+import numpy as np
+
+df = pd.DataFrame({
+    "ticker": ["AAPL", "MSFT", "NEWCO", "NEWCO2"],
+    "sector": ["Tech", "Tech", np.nan, np.nan],   # NEWCO* not backfilled yet
+    "ret":    [0.01, 0.02, 0.03, -0.01],
+})
+
+grouped = df.groupby("sector")["ret"].mean()
+print(grouped.index.tolist())  # ["Tech"] -- two rows vanished, no warning
+
+n_covered = df.groupby("sector").size().sum()
+print(n_covered, len(df))      # 2 != 4 -- the mismatch that should trip an alarm
+
+# keep the NaN rows as their own visible group instead of losing them
+fixed = df.groupby("sector", dropna=False)["ret"].mean()
+print(fixed)                   # "Tech" and NaN now both show up`,
+    trap: `Checking that groupby() didn't raise, or that the resulting Series "looks reasonable," is not a correctness check -- the dropped rows leave no trace in the output at all. The only reliable check is comparing a row count or .size().sum() against len(df) before trusting any groupby summary on a column that can be missing.`,
+    followUp: `What if the NaN sector rows should actually be imputed from a different field, like SIC code, rather than labeled "Unknown"? (Then the fix isn't dropna=False at all -- it's filling the sector column with a real value BEFORE the groupby, so the imputed names get correctly folded into their true sector's mean instead of sitting in their own bucket.)`,
+  },
 ];

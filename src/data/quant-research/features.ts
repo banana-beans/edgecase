@@ -4218,4 +4218,37 @@ print("same result:", np.allclose(z_apply.values, z_vectorized.values))  # True
     trap: `Reaching for apply(lambda ...) as the default tool for "do something per group" purely out of habit -- it's the most flexible option precisely because it can run arbitrary Python, but that flexibility is also exactly what makes it slow; anything expressible as a named aggregation (mean, std, sum, rank, pct_change, ...) should go through transform() or agg() with the string name, not a hand-written lambda doing the same arithmetic.`,
     followUp: `What if the per-group computation genuinely isn't a simple named aggregation -- say, a custom winsorize-then-zscore function? (transform still accepts a callable, and it's still one Python call per group in that case -- but you can often get the vectorized speed back by expressing the custom logic as a composition of built-in vectorized pieces, e.g. clip() for the winsorize step chained with the transform("mean")/transform("std") pattern above, rather than one opaque custom function per group.)`,
   },
+  {
+    id: "qr-features-20261204-same-day-mean-imputation-shrinks-dispersion",
+    module: "features",
+    title: "Imputing a feature's missing values with that day's own cross-sectional mean quietly shrinks the day's dispersion",
+    difficulty: "core",
+    question: `A value feature is missing for about 15% of names on any given day (no analyst coverage yet). Your pipeline imputes each day's missing values with that day's cross-sectional mean before z-scoring. The feature's IC looks fine in backtest, but live performance on days with heavy missingness is noticeably worse. What's the mechanism, and what's a better default?`,
+    thinking: `Filling a missing value with the mean of everything else that day is not a neutral placeholder -- it's actively asserting "this name is exactly average," which drags that day's true standard deviation down, because you've replaced genuine variance with a cluster of identical, non-informative values sitting right at the center. The more names you impute this way, the more the day's z-scores compress for the COVERED names too, since the std you divide by in the z-score is now artificially smaller than it would be with real dispersion -- so a day with 15% missingness doesn't just mute the imputed names, it inflates the z-scores of the real ones relative to a day with full coverage, making signal strength day-dependent on missingness rate alone, a pure artifact. A cleaner default: impute within a narrower, more homogeneous group (sector median, say) so the filled value carries some real information, and separately track each day's missingness rate as its own diagnostic rather than letting it silently flow through to Sharpe.`,
+    answer: `Mean-imputing within the day collapses the imputed names to the center and shrinks that day's measured standard deviation, which then inflates the z-scores of every genuinely-covered name on that day -- the size of the distortion scales with the missingness rate, so heavy-missingness days get systematically different (usually overstated) z-scores purely as an artifact of the imputation, not real signal. Prefer a narrower-group imputation (sector or size-bucket median) that preserves some real cross-sectional variance, and log the daily missingness rate as a feature-quality check.`,
+    python: `import pandas as pd
+import numpy as np
+
+rng = np.random.default_rng(0)
+day = pd.DataFrame({
+    "ticker": [f"T{i}" for i in range(20)],
+    "sector": (["Tech"] * 10 + ["Energy"] * 10),
+    "value_feature": rng.normal(0, 1, 20),
+})
+# simulate 15% missing, no analyst coverage yet
+missing = day.sample(frac=0.15, random_state=1).index
+day.loc[missing, "value_feature"] = np.nan
+
+global_mean_filled = day["value_feature"].fillna(day["value_feature"].mean())
+sector_median_filled = day.groupby("sector")["value_feature"].transform(
+    lambda s: s.fillna(s.median())
+)
+
+# the imputation method changes the measured dispersion, not just the
+# three filled values -- that's what drives the z-score inflation
+print("std after global-mean fill:  ", global_mean_filled.std())
+print("std after sector-median fill:", sector_median_filled.std())
+print("std if those rows were just dropped:", day["value_feature"].dropna().std())`,
+    trap: `Checking that the imputed column "has no NaNs left" and moving on. The absence of NaN says nothing about whether the fill preserved the day's real cross-sectional variance -- a global mean fill always understates it, and the understatement gets worse exactly on the days with more missing data, which is precisely when you'd want the feature to be most trustworthy, not least.`,
+  },
 ];

@@ -4049,4 +4049,41 @@ print("'alpha', entirely from the dividend-yield gap:", round(strategy_cagr - be
     trap: `Treating a positive number in an "alpha vs benchmark" column as self-evidently good news without first checking that both legs of the comparison were pulled from data feeds using the SAME return convention -- a consistent total-return-vs-price-return mismatch produces a steady, believable-looking outperformance number that will survive casual review for a long time before anyone checks where it's actually coming from.`,
     followUp: `Would this same mismatch show up as a Sharpe ratio difference, or only in the raw return comparison? (Both, but less dramatically in Sharpe -- the dividend gap adds roughly the same small positive drift every day, which barely changes volatility, so it inflates both mean return and, to a lesser extent, Sharpe; it's most visible and most misleading in the raw CAGR or "alpha vs benchmark" comparison, which is usually the number that gets reported first.)`,
   },
+  {
+    id: "qr-backtest-20261204-fifo-vs-lifo-lot-matching-realized-pnl",
+    module: "backtest",
+    title: "FIFO vs LIFO lot matching changes realized P&L when you close a position built from multiple fills at different prices",
+    difficulty: "warmup",
+    question: `Your backtest built a 300-share long position across three separate fills at different prices, then sells 150 shares. Your vectorized P&L engine just uses the position's running average cost to mark the sale. A colleague's event-driven simulator uses FIFO lot matching instead, and the two report different realized P&L for that exact sale. Which one is "right," and why does it matter which convention your backtest picks?`,
+    thinking: `There isn't a universally "correct" lot-matching convention in an absolute sense -- average cost, FIFO, and LIFO are all internally consistent accounting choices, and which one is right depends on what you're trying to match. If you're trying to match how your actual broker or fund accounting reports realized P&L (most brokerages default to FIFO for tax-lot purposes unless you elect otherwise), using average cost in your backtest means your simulated realized P&L and trade-level attribution will diverge from what live trading will actually produce, even on an identical sequence of fills. The difference only shows up when a position is partially closed -- a full close of the whole 300 shares gives the same TOTAL realized P&L under every convention, since total proceeds minus total cost basis is convention-independent; it's only the ALLOCATION of that total across which specific shares get "sold first" that differs, which matters for tax-lot reporting and for any analysis that slices P&L by individual trade rather than by net position.`,
+    answer: `All three conventions (average cost, FIFO, LIFO) agree on total realized P&L once a position is FULLY closed, since that just nets total proceeds against total cost basis -- they only disagree on the partial-close allocation, i.e. which specific lot's cost basis gets charged against which specific shares sold. The convention matters because it should match whatever your live broker or fund accounting actually uses (commonly FIFO), so backtested per-trade P&L and tax-lot attribution stay comparable to what live trading will report, rather than being an artifact of whichever convention happened to be convenient to code.`,
+    python: `from collections import deque
+
+shares_sold, sale_price = 150, 13.0
+
+def fifo_realized_pnl(lots: deque, shares_sold: int, sale_price: float) -> float:
+    realized = 0.0
+    remaining = shares_sold
+    while remaining > 0:
+        lot_shares, lot_price = lots[0]
+        matched = min(lot_shares, remaining)
+        realized += matched * (sale_price - lot_price)  # FIFO: oldest lot first
+        remaining -= matched
+        if matched == lot_shares:
+            lots.popleft()
+        else:
+            lots[0] = (lot_shares - matched, lot_price)
+    return realized
+
+avg_cost = (100 * 10.0 + 100 * 12.0 + 100 * 11.0) / 300  # 11.0
+avg_cost_pnl = shares_sold * (sale_price - avg_cost)
+
+fifo_lots = deque([(100, 10.0), (100, 12.0), (100, 11.0)])  # (shares, price)
+fifo_pnl = fifo_realized_pnl(fifo_lots, shares_sold, sale_price)
+
+print("average-cost realized P&L:", avg_cost_pnl)  # 150 * (13 - 11) = 300.0
+print("FIFO realized P&L:        ", fifo_pnl)      # all of lot 1 plus half
+# of lot 2: 100*(13-10) + 50*(13-12) = 300 + 50 = 350.0 -- a real $50 gap`,
+    trap: `Assuming a backtest's choice of lot-matching convention is just an implementation detail that "averages out." It doesn't, for any analysis done at the per-trade or per-lot level (tax-lot attribution, trade-level Sharpe, per-position holding-period P&L) -- it only washes out once you aggregate all the way up to total realized P&L on a fully closed position.`,
+  },
 ];

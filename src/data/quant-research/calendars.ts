@@ -3938,4 +3938,36 @@ print(anchored_bins)
     trap: `Assuming a fixed bar size is self-evidently well-defined without asking "anchored to what clock?" -- the same 13-minute bar size produces two different sets of bin boundaries depending on the origin, and only one of them actually represents 13 minutes of real trading starting from the open.`,
     followUp: `Does the same misalignment risk apply to daily resampling across different exchange sessions in the same study -- say, aggregating US and Japanese equity ticks into "daily" bars with a single resample("1D") call? (Yes, and worse -- "1D" anchors to midnight UTC by default, which falls in the middle of the US trading day, so each exchange needs its own origin or its ticks need to be grouped by that exchange's own session date before any resampling happens.)`,
   },
+  {
+    id: "qr-calendars-20261204-bms-vs-exchange-first-trading-day",
+    module: "calendars",
+    title: "freq='BMS' gives the calendar month start, not the exchange's first trading day",
+    difficulty: "warmup",
+    question: `Your rebalance rule is "trade on the first trading day of every month." You generate the schedule with pd.date_range(start, end, freq="BMS"). For a month where the 1st falls on a weekend and the next weekday is a market holiday, what date lands in your rebalance list, and is it actually a trading day?`,
+    thinking: `"BMS" stands for business month start, and pandas' notion of "business" here means exactly one thing: Monday through Friday. It has no concept of exchange holidays at all, so it will happily hand you a date that is a weekday but a market holiday, with no way to tell from the alias alone that it needs to look further. The fix isn't a different frequency string -- no built-in pandas offset alias encodes a specific exchange's holiday calendar -- it's generating the full set of actual trading days from a real exchange calendar (via a library like pandas_market_calendars, or a CustomBusinessDay built with that exchange's holiday list) and then taking the first trading day inside each calendar month from that set, rather than asking date_range for a frequency it can't actually give you.`,
+    answer: `BMS only skips Saturdays and Sundays -- it has no idea what a holiday is. If the first weekday of the month happens to be a market holiday, BMS still returns a date with no guarantee it was open for trading. The fix is to build the schedule from a real exchange trading-day index and take the first date inside each calendar month, not from a generic business-day frequency alias.`,
+    python: `import pandas as pd
+
+# BMS: pandas' generic "business month start" -- weekends only, no holidays
+generic = pd.date_range("2027-01-01", "2027-03-01", freq="BMS")
+print(generic)
+# a market holiday landing on what BMS thinks is the month's first business
+# day wouldn't change this output at all -- BMS can't see holidays
+
+# a real exchange trading-day index (stand-in: a known holiday list)
+trading_days = pd.bdate_range("2027-01-01", "2027-03-31")
+market_holidays = pd.to_datetime(["2027-01-01", "2027-01-18", "2027-02-15"])
+trading_days = trading_days.difference(market_holidays)
+
+# first ACTUAL trading day inside each calendar month
+first_trading_day = (
+    pd.Series(trading_days, index=trading_days)
+    .groupby(trading_days.to_period("M"))
+    .first()
+)
+print(first_trading_day.values)
+# diverges from the BMS dates exactly in any month whose nominal
+# first business day got knocked out by a holiday`,
+    trap: `Assuming pandas' alphabet soup of frequency aliases (BMS, BME, BQS, BAS, etc.) means "business" in the exchange-calendar sense. Every one of them means Monday through Friday and nothing more; holidays, half-days, and other exchange-specific closures need an explicit calendar object layered on top, not a different alias.`,
+  },
 ];

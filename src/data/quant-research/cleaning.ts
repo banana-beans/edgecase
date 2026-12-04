@@ -4123,4 +4123,38 @@ print("robust z at the bad print:        ", round(z_robust.iloc[30], 2))
     trap: `Treating "it cleared the 5-sigma threshold" as reassurance that the detector is working well, rather than as a warning sign on its own -- a genuinely obvious, isolated bad print should score as wildly extreme, and a borderline score on an otherwise-calm series is itself evidence that the yardstick measuring it has been contaminated by the thing it's measuring.`,
     followUp: `Does this self-contamination problem get better or worse if there are TWO fat-finger prints in the same 60-day window instead of one? (Worse for the naive mean/std version -- two outliers inflate the variance even further, potentially masking each other's z-scores -- while MAD stays robust up to nearly 50% contamination of the sample, so the robust version degrades far more gracefully.)`,
   },
+  {
+    id: "qr-cleaning-20261204-options-strike-multiplier-special-dividend-adjustment",
+    module: "cleaning",
+    title: "A special dividend adjusts an option's strike AND multiplier, not just the underlying's price history",
+    difficulty: "hard",
+    question: `A stock pays an unusually large special dividend. You've already back-adjusted its equity price history the normal way. Now you need to clean up the options chain for that name around the ex-date. What actually needs to change on the option contracts themselves, and why is "just adjust the strike down by the dividend amount" wrong?`,
+    thinking: `A regular dividend doesn't touch option contract terms at all -- it's priced into the option's value through the underlying's expected price drop, nothing on the contract changes. A special dividend above a size threshold is different: the options clearinghouse issues a contract adjustment, because a special dividend is economically similar to a partial return of capital, and leaving the contract terms untouched would hand option holders a windfall or loss unrelated to the stock's actual performance. The adjustment has two pieces, not one: the strike price is reduced by (roughly) the dividend amount, AND the deliverable multiplier changes to preserve the contract's pre-dividend economic value -- in extreme cases the contract starts delivering a non-round number of shares. A vendor's options history that only shows a strike change, with the multiplier still reading 100, is giving you half the adjustment.`,
+    answer: `Adjusting only the strike and leaving the multiplier at 100 misses the second half of a real special-dividend adjustment: the strike moves down by roughly the dividend amount, AND the contract's deliverable multiplier is rescaled to preserve its pre-dividend economic value -- it can become a non-round number of shares. Pulling an options history without checking for a flagged corporate-action adjustment on that series will silently misprice every Greek computed from strike and multiplier around the ex-date.`,
+    python: `import pandas as pd
+
+# a toy options reference table before the adjustment
+chain = pd.DataFrame({
+    "contract": ["XYZ_100C", "XYZ_105C"],
+    "strike": [100.0, 105.0],
+    "multiplier": [100, 100],   # shares per contract, pre-adjustment
+})
+
+special_div = 8.0           # unusually large, triggers the adjustment
+underlying_pre_div = 120.0   # last price before the ex-date
+
+# strike moves down by (roughly) the dividend amount
+chain["strike_adj"] = chain["strike"] - special_div
+
+# multiplier is rescaled to preserve the contract's pre-dividend notional --
+# NOT left at 100, the part a naive strike-only fix misses
+scale = underlying_pre_div / (underlying_pre_div - special_div)
+chain["multiplier_adj"] = (chain["multiplier"] * scale).round(4)
+
+print(chain[["contract", "strike_adj", "multiplier_adj"]])
+# multiplier_adj is now around 107.14, not 100 -- a naive "just shift the
+# strike" fix would misstate every contract's actual deliverable value`,
+    trap: `Treating a special dividend like an ordinary dividend (no contract change needed) or like a stock split (strike and multiplier both scale by the same ratio) both misfire -- the real adjustment is additive on the strike and multiplicative on the multiplier, two different operations, and getting either one wrong corrupts every downstream Greek that depends on strike or notional.`,
+    followUp: `How do you even know an adjustment happened, if your vendor's options feed doesn't carry an explicit corporate-action flag? (Watch for an open-interest discontinuity and a multiplier that's suddenly not a round number right at the ex-date -- that's usually the tell that a silent re-tag happened upstream.)`,
+  },
 ];

@@ -4089,4 +4089,40 @@ print("combined vol after scaling:", round(np.sqrt(w_budgeted @ factor_cov @ w_b
     trap: `Treating a long list of per-factor box constraints as equivalent to "overall factor risk is controlled" -- a risk report that only shows each factor exposure against its own limit, with every line green, can still be hiding a large, concentrated macro bet that only becomes visible once you look at the combined, correlation-aware risk of the whole factor block together.`,
     followUp: `What happens to this gap if the two factors are instead strongly NEGATIVELY correlated, say rho equals -0.8, with both exposures still maxed at +0.3? (The cross term flips sign and now partially cancels instead of adding, so the combined volatility comes out well BELOW either factor's own limit -- box constraints aren't wrong in that case, they're just leaving risk budget on the table, which is the mirror image of the same underlying blindness to correlation.)`,
   },
+  {
+    id: "qr-portfolio-20261204-horizon-mismatch-covariance-expected-return",
+    module: "portfolio",
+    title: "Feeding a daily covariance matrix and a monthly-horizon alpha into the same mean-variance optimizer",
+    difficulty: "core",
+    question: `Your alpha signal is designed to predict returns over the next month and is scaled accordingly. Your risk model estimates covariance from daily returns. You plug both straight into a mean-variance optimizer, maximizing mu'w minus (lambda/2) w'Sigma w. What goes wrong, and how do you fix it before it ever reaches the optimizer?`,
+    thinking: `A mean-variance optimizer only makes sense when the expected-return vector and the covariance matrix are stated over the SAME horizon -- the risk-aversion tradeoff it's solving is literally "return over this period versus variance over this period," and if one side is a monthly number while the other is a daily number, the lambda you tune is secretly absorbing a roughly 21x scale mismatch, since variance scales linearly with horizon under the usual i.i.d. approximation, so monthly variance is about 21 times daily variance, not the covariance matrix you actually have. The practical effect is that your "risk aversion" parameter stops meaning what you think it means and starts silently encoding a horizon-conversion factor instead, so if you ever change your alpha's forecast horizon, or your lookback window for the covariance estimate, lambda needs to be re-tuned from scratch even though your actual risk tolerance hasn't changed at all. The fix is mechanical: scale one side to match the other's horizon explicitly before either reaches the optimizer, so lambda keeps a stable, interpretable meaning across changes to either input.`,
+    answer: `Mean-variance optimization implicitly assumes mu and Sigma are both stated over the same horizon; a monthly alpha against a daily covariance matrix is off by roughly a factor of 21 (the number of trading days you're implicitly compounding over), which the optimizer can't see -- it just folds that mismatch into whatever lambda happens to produce reasonable-looking weights. Scale the daily covariance matrix up to the alpha's horizon (roughly Sigma_daily times the number of periods, under the standard i.i.d. approximation) before it reaches the optimizer, so lambda keeps one stable, horizon-independent meaning.`,
+    python: `import numpy as np
+
+n_assets = 4
+rng = np.random.default_rng(0)
+raw = rng.normal(0, 0.01, (n_assets, n_assets))
+daily_cov = raw @ raw.T  # PSD, a stand-in for a real daily covariance matrix
+
+monthly_alpha = np.array([0.02, -0.01, 0.015, 0.005])  # next ~21 trading days
+trading_days_per_month = 21
+
+# WRONG: feed the daily covariance straight in against a monthly alpha --
+# lambda now secretly absorbs a ~21x horizon mismatch
+wrong_sigma = daily_cov
+
+# RIGHT: scale variance to the alpha's own horizon first (iid approximation:
+# variance scales linearly with the number of periods)
+horizon_matched_sigma = daily_cov * trading_days_per_month
+
+lam = 5.0
+weights_wrong = np.linalg.solve(lam * wrong_sigma, monthly_alpha)
+weights_right = np.linalg.solve(lam * horizon_matched_sigma, monthly_alpha)
+
+print("gross exposure, mismatched horizons:", np.abs(weights_wrong).sum())
+print("gross exposure, horizon-matched:    ", np.abs(weights_right).sum())
+# the mismatched version runs roughly 21x the gross exposure for the
+# SAME lambda, purely from the horizon mismatch -- not a risk preference`,
+    trap: `Treating lambda as a pure, portable "risk aversion" dial that should transfer across strategies or rebalance frequencies. If mu and Sigma aren't horizon-matched, lambda is partly a disguised unit-conversion factor, and tuning it to "look right" on one horizon setup silently breaks the moment you change either the alpha's forecast horizon or the covariance lookback window.`,
+  },
 ];

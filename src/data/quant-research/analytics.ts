@@ -4081,4 +4081,33 @@ print("net Sharpe (HWM-protected fee):", round(ret_b.mean() / ret_b.std(), 3))
     trap: `Evaluating a fund's gross Sharpe ratio and assuming it tells you anything about what the INVESTOR actually experienced -- the fee structure's path-dependency (whether it has memory of a prior peak) can change the net return series, and therefore the net Sharpe, independent of anything the portfolio manager did differently.`,
     followUp: `What happens to a non-HWM fee structure's bite during a long, multi-year recovery from a big drawdown -- does it get better or worse than this three-year example suggests? (Worse -- every single up-year along a slow, multi-year climb back to the old peak gets charged a fee under a no-memory structure, compounding the drag across the whole recovery, while a true HWM structure charges nothing at all until the fund actually clears its old high, however many years that takes.)`,
   },
+  {
+    id: "qr-analytics-20261204-mixing-log-and-simple-returns-tearsheet",
+    module: "analytics",
+    title: "A tearsheet that compounds log returns but reports Sharpe on simple returns won't reconcile",
+    difficulty: "core",
+    question: `Your tearsheet computes cumulative P&L by summing log returns (so the equity curve is exp(cumsum(log_ret))), but the Sharpe ratio line uses the raw simple daily returns, annualized with sqrt(252). A colleague asks why the "implied Sharpe" from the equity curve's own CAGR and volatility doesn't match the Sharpe number printed right next to it. What's going on?`,
+    thinking: `Log returns and simple returns are both legitimate, but they are not interchangeable inputs to the same statistic, and a tearsheet that pulls different return series for different rows without flagging it will produce numbers that look inconsistent even though each individual number is computed correctly in isolation. Log returns are the right choice for COMPOUNDING, because they add across time (today's log return plus tomorrow's equals the two-day log return) in a way simple returns don't -- but that same additivity means log returns are systematically slightly smaller than simple returns for the same underlying price move (the gap grows with volatility, via Jensen's inequality on the concave log function), so a mean and volatility computed on log returns understate both relative to the same statistics computed on simple returns, and the two Sharpe ratios they produce won't agree, especially as volatility rises. Neither number is "wrong" -- they're answering formally different questions -- but a single tearsheet silently mixing both conventions across different rows is a real, fixable inconsistency, not a rounding artifact to shrug off.`,
+    answer: `Log returns and simple returns diverge more as volatility rises (log return is approximately simple return minus half the variance, from a second-order Taylor expansion), so a Sharpe computed on simple daily returns and a Sharpe implied by compounding log returns are two different, both-valid numbers that will never exactly agree -- the gap is itself informative about volatility drag, not a bug. The fix for a tearsheet isn't to force them to match; it's to pick one convention (simple returns for the Sharpe ratio is the market-standard choice) and use it consistently for every statistic on the page.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+simple_ret = rng.normal(0.0005, 0.02, 1000)   # daily simple returns
+log_ret = np.log1p(simple_ret)                 # the correctly-compounding transform
+
+sharpe_simple = simple_ret.mean() / simple_ret.std(ddof=1) * np.sqrt(252)
+sharpe_log = log_ret.mean() / log_ret.std(ddof=1) * np.sqrt(252)
+
+print("Sharpe on simple returns:", round(sharpe_simple, 3))
+print("Sharpe on log returns:   ", round(sharpe_log, 3))
+# they don't match -- log_ret is systematically pulled down by roughly
+# half the variance relative to simple_ret (Jensen's inequality on log),
+# and that gap widens with volatility, it isn't noise
+
+equity_curve = np.exp(np.cumsum(log_ret))        # correct way to compound
+cagr = equity_curve[-1] ** (252 / len(log_ret)) - 1
+print("CAGR from the log-compounded curve:", round(cagr, 4))`,
+    trap: `Treating the discrepancy as a bug to be "fixed" by forcing both numbers to agree, say by annualizing one of them differently. The two Sharpe ratios are measuring genuinely different quantities once volatility is nonzero; the fix is picking one consistent convention for the whole tearsheet, not patching the annualization math until the numbers happen to line up.`,
+    followUp: `Does this gap matter more for a high-vol strategy or a low-vol one? (High-vol -- the log/simple divergence scales with variance, so a market-neutral stat-arb book barely notices it while a concentrated options-selling strategy can see a meaningfully different "headline Sharpe" depending purely on which return convention the tearsheet happens to use.)`,
+  },
 ];
