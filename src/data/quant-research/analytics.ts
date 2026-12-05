@@ -4110,4 +4110,38 @@ print("CAGR from the log-compounded curve:", round(cagr, 4))`,
     trap: `Treating the discrepancy as a bug to be "fixed" by forcing both numbers to agree, say by annualizing one of them differently. The two Sharpe ratios are measuring genuinely different quantities once volatility is nonzero; the fix is picking one consistent convention for the whole tearsheet, not patching the annualization math until the numbers happen to line up.`,
     followUp: `Does this gap matter more for a high-vol strategy or a low-vol one? (High-vol -- the log/simple divergence scales with variance, so a market-neutral stat-arb book barely notices it while a concentrated options-selling strategy can see a meaningfully different "headline Sharpe" depending purely on which return convention the tearsheet happens to use.)`,
   },
+  {
+    id: "qr-analytics-20261205-conditional-vs-unconditional-sharpe",
+    module: "analytics",
+    title: "Conditional vs unconditional Sharpe: a capital-pulled stretch of exact zeros changes the number in both directions at once",
+    difficulty: "warmup",
+    question: `A strategy traded live for 3 years but had its capital pulled for 8 months in the middle (a drawdown-triggered pause with zero P&L, not negative P&L, during that stretch). You compute Sharpe two ways: over the full 3-year daily series including the flat zero-return months, and over only the days it actually had capital allocated. The two Sharpes are meaningfully different. Which one is the "real" number, and why do they diverge?`,
+    thinking: `A stretch of literal zero returns isn't noise, it's a block of observations with zero mean and zero variance sitting inside an otherwise-volatile series, and Sharpe's formula (mean over std, annualized) reacts to that block in two directions at once: it pulls the overall mean toward zero (diluting it) while also pulling the overall standard deviation down (a run of exact zeros adds no variance), and which effect dominates depends on how volatile the active periods were relative to how long the flat stretch lasted. There's no single "correct" answer independent of what the number is FOR: the unconditional (full-calendar) Sharpe reflects what an investor's actual capital experienced, opportunity cost included, while the conditional (active-period-only) Sharpe isolates the strategy's edge when it's actually deployed -- the number you'd use to decide whether to keep allocating to it.`,
+    answer: `Neither is simply "more correct" -- they answer different questions. The unconditional Sharpe (full calendar, zeros included) reflects what an investor's capital actually experienced, opportunity cost and all; the conditional Sharpe (active periods only) isolates the strategy's edge when it's actually deployed, which is what you'd use to judge whether to keep allocating to it. They diverge because a block of exact zeros dilutes the mean and compresses the standard deviation at the same time, and which effect wins depends on the active-period volatility relative to how long the pause lasted.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+n_active = 600
+pause_days = 160
+
+active_returns = rng.normal(loc=0.0006, scale=0.01, size=n_active)
+full_series = pd.Series(np.concatenate([
+    active_returns[:300],
+    np.zeros(pause_days),      # the capital-pulled stretch: exactly zero, not noisy
+    active_returns[300:],
+]))
+
+def annualized_sharpe(returns: pd.Series) -> float:
+    return returns.mean() / returns.std(ddof=1) * np.sqrt(252)
+
+unconditional = annualized_sharpe(full_series)
+conditional = annualized_sharpe(pd.Series(active_returns))
+
+print("unconditional (full calendar): ", round(unconditional, 2))
+print("conditional (active days only):", round(conditional, 2))
+# the gap is the entire point -- report both, and label which is which`,
+    trap: `Picking whichever of the two numbers is higher and reporting just that one without labeling it. A tearsheet that silently switches between calendar-time and active-time Sharpe across different strategies in the same comparison makes two books look more or less comparable than they actually are.`,
+    followUp: `How should a multi-strategy allocator handle this when comparing strategies with different amounts of downtime? (Report both numbers explicitly, and also track utilization -- the fraction of calendar time actually deployed -- since a strategy with a great conditional Sharpe but low utilization is also tying up less capital elsewhere, which the Sharpe ratio alone can't tell you.)`,
+  },
 ];

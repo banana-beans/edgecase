@@ -4086,4 +4086,34 @@ print("FIFO realized P&L:        ", fifo_pnl)      # all of lot 1 plus half
 # of lot 2: 100*(13-10) + 50*(13-12) = 300 + 50 = 350.0 -- a real $50 gap`,
     trap: `Assuming a backtest's choice of lot-matching convention is just an implementation detail that "averages out." It doesn't, for any analysis done at the per-trade or per-lot level (tax-lot attribution, trade-level Sharpe, per-position holding-period P&L) -- it only washes out once you aggregate all the way up to total realized P&L on a fully closed position.`,
   },
+  {
+    id: "qr-backtest-20261205-sip-latency-vs-direct-feed",
+    module: "backtest",
+    title: "SIP latency vs a direct feed: the backtest's fill-quality ceiling is set by which feed's timestamps it trusts",
+    difficulty: "core",
+    question: `A backtest simulates fills against the consolidated NBBO (the SIP feed) at each decision timestamp. Live, the same strategy connects to a direct exchange feed instead. The backtest's assumed fill quality looks noticeably better than what the strategy actually achieves live, even after accounting for fees and a reasonable slippage model. What systematic gap does this overlook?`,
+    thinking: `The SIP consolidates quotes from every exchange and republishes them, and that consolidation step takes real time -- on the order of low single-digit milliseconds, still nonzero today -- so the SIP's NBBO at any instant reflects the market slightly in the past relative to what a direct-feed subscriber already knows. A backtest that times its fills off SIP timestamps implicitly assumes the strategy sees the market as fast as the slowest, most-aggregated public view of it, when a live strategy on a direct feed actually sees each exchange's own quotes before the SIP finishes stitching them together. This isn't a slippage-model problem in the usual sense (ADV, order size, spread) -- it's a latency assumption baked into which feed's clock the backtest trusts, and it overstates fill quality in exactly the fast-moving, liquidity-sensitive regime where the SIP/direct-feed gap matters most.`,
+    answer: `The SIP aggregates and republishes quotes from every exchange, which takes real time -- on the order of milliseconds -- so SIP timestamps lag what a direct-feed subscriber already knew. A backtest that assumes SIP-speed market awareness overstates achievable fill quality relative to live trading on a direct feed, especially in fast-moving names; model that latency explicitly, or backtest against direct-feed data, rather than treating the feed choice as a detail the slippage model absorbs.`,
+    python: `import pandas as pd
+import numpy as np
+
+rng = np.random.default_rng(0)
+n = 1000
+mid_price = pd.Series(100 + np.cumsum(rng.normal(scale=0.01, size=n)))
+
+# model SIP lag as a fixed number of ticks: the "SIP view" at tick i is
+# really the direct-feed market as of tick i - lag, not tick i itself
+sip_lag_ticks = 3
+sip_view = mid_price.shift(sip_lag_ticks)
+
+decision_tick = 500
+backtest_assumed_price = sip_view.iloc[decision_tick]   # what a SIP-timed backtest treats as "now"
+actual_direct_feed_price = mid_price.iloc[decision_tick]  # what a direct-feed strategy sees live
+
+print("SIP-timed backtest's assumed price:", round(backtest_assumed_price, 4))
+print("actual direct-feed price:          ", round(actual_direct_feed_price, 4))
+print("gap the backtest doesn't model:    ", round(actual_direct_feed_price - backtest_assumed_price, 4))`,
+    trap: `Assuming this latency gap only matters for literal microstructure/HFT strategies. Even a slower signal still fills against whatever feed the live system actually uses, and a backtest's feed choice silently sets a ceiling on how good its fill-quality assumption can possibly be, regardless of how unhurried the strategy's own decision frequency is.`,
+    followUp: `Is modeling a fixed SIP lag enough, or does the lag itself vary? (It varies -- SIP latency depends on venue, time of day, and message volume, so a fixed-lag model is a reasonable first-order correction but still understates the problem on the busiest, most volatile days, which is exactly when fill quality matters most.)`,
+  },
 ];

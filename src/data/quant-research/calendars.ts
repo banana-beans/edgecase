@@ -3970,4 +3970,34 @@ print(first_trading_day.values)
 # first business day got knocked out by a holiday`,
     trap: `Assuming pandas' alphabet soup of frequency aliases (BMS, BME, BQS, BAS, etc.) means "business" in the exchange-calendar sense. Every one of them means Monday through Friday and nothing more; holidays, half-days, and other exchange-specific closures need an explicit calendar object layered on top, not a different alias.`,
   },
+  {
+    id: "qr-calendars-20261205-settlement-cycle-change-t-plus-1",
+    module: "calendars",
+    title: "Settlement cycle changes over time: a hardcoded T+2 silently mis-dates trades before 2017 and after May 2024",
+    difficulty: "hard",
+    question: `Your backtest computes a trade's settlement date as trade_date + pd.tseries.offsets.BDay(2) everywhere across US equities history, from 2005 through today. A teammate flags that cash availability in the backtest looks wrong for trades after May 2024. What changed, and what's the actual bug?`,
+    thinking: `Settlement cycles aren't physics, they're an industry rule with effective dates set by regulators, and US equities moved T+3 to T+2 in September 2017 and T+2 to T+1 in May 2024. A hardcoded BDay(2) is quietly correct only for the stretch in between; it overstates settlement speed before 2017 (real settlement took three business days, not two) and understates the lag after May 2024 (it now takes one). This is the same failure shape as a hardcoded holiday list going stale, just applied to a cash/collateral assumption instead of a price -- nothing errors, every cash balance and margin check near a regime boundary is just quietly off by a business day, and that compounds into wrong financing-cost P&L across a decade-plus backtest. The fix is a settlement-lag lookup table keyed by date range, the identical pattern you'd reach for with any rule regulators periodically amend.`,
+    answer: `The settlement cycle itself changed twice over that history: T+3 before September 2017, T+2 from September 2017 to May 2024, T+1 since May 2024. A single hardcoded BDay(2) is only correct for the middle stretch -- replace it with a date-indexed settlement-lag lookup instead of one fixed offset applied across the whole history.`,
+    python: `import pandas as pd
+import numpy as np
+
+trades = pd.DataFrame({
+    "trade_date": pd.to_datetime(["2015-06-01", "2020-01-10", "2025-03-03"]),
+})
+
+# US equity settlement cycle changed twice -- a fixed BDay(2) is only
+# correct for the 2017-09-05 .. 2024-05-28 window
+lag_days = np.select(
+    [trades["trade_date"] < "2017-09-05", trades["trade_date"] < "2024-05-28"],
+    [3, 2],
+    default=1,
+)
+
+trades["settle_date"] = [
+    d + pd.tseries.offsets.BDay(int(n)) for d, n in zip(trades["trade_date"], lag_days)
+]
+print(trades)`,
+    trap: `Treating "T+2" as settlement arithmetic you can hardcode once and forget -- the same mistake as hardcoding a holiday list. Both are regulatory facts with effective dates, and both need a lookup keyed by date, not a constant baked into the code.`,
+    followUp: `Does the settlement cycle change also affect Reg T margin timing in the backtest? (Yes -- buying-power and margin calculations that assume a specific settlement lag for cash availability need the same date-indexed lookup, otherwise they compute buying power under the wrong cycle on one side of a change date.)`,
+  },
 ];

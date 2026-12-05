@@ -4332,4 +4332,36 @@ print("shrinkage needed:", round(alpha, 2), "-> min eigenvalue:", round(eigenval
     trap: `Running Benjamini-Hochberg on a correlated signal set and reporting its 5% FDR control at face value. The guarantee was never proven to hold under that dependence structure in the first place -- BH can pass through correlated false positives together as a cluster far more often than its stated rate, precisely because a correlated block of noise signals tends to look significant or not significant as a group, not independently.`,
     followUp: `Is there a middle ground, something less conservative than BY but still dependence-aware? (Yes -- permutation-based or bootstrap FDR procedures that empirically estimate the joint null distribution directly from the data's own correlation structure, instead of relying on a worst-case bound that treats every possible dependence structure as equally adversarial.)`,
   },
+  {
+    id: "qr-stats-20261205-chi-squared-signal-return-independence",
+    module: "stats",
+    title: "Chi-squared test of independence as a shape-agnostic complement to IC",
+    difficulty: "core",
+    question: `You've bucketed a signal into quintiles and forward returns into terciles for a given day's cross-section, and want a quick, assumption-light check of whether the signal and forward return are related at all, as a sanity complement to your IC calculation. What test do you reach for, and what does it tell you that IC doesn't?`,
+    thinking: `A chi-squared test of independence on the signal-quintile by return-tercile contingency table asks a genuinely different question than IC does. IC, a correlation, tests for a specific functional form -- essentially a monotonic or linear association between the signal and the return -- while the chi-squared test asks whether the JOINT distribution across buckets departs from what independence would predict, with no assumption about the relationship's shape. It would flag a U-shaped pattern (both extreme quintiles predicting high returns, the middle predicting low) that a linear or rank correlation could score as near zero. The tradeoff is power and interpretability: chi-squared needs enough observations per cell to be reliable (a common rule of thumb is an expected count of at least 5), and discretizing into buckets throws away the within-bucket ordering information IC uses directly -- so it's a complement for catching non-monotonic relationships, not a replacement for the IC time series you'd actually trade on.`,
+    answer: `A chi-squared test of independence on the signal-quintile by return-tercile contingency table. Unlike IC, it makes no assumption about the relationship's shape, so it can catch a non-monotonic (e.g. U-shaped) pattern that a linear or rank correlation would score as near zero; the cost is it needs enough observations per cell and discards the within-bucket ordering information IC uses directly.`,
+    python: `import pandas as pd
+import numpy as np
+from scipy.stats import chi2_contingency
+
+rng = np.random.default_rng(0)
+n = 2000
+signal = rng.normal(size=n)
+
+# a deliberately U-shaped relationship: both tails predict high return,
+# the middle predicts low return -- nearly invisible to a linear IC
+fwd_return = 0.5 * signal**2 + rng.normal(scale=0.3, size=n)
+
+signal_q = pd.qcut(signal, 5, labels=False)
+return_t = pd.qcut(fwd_return, 3, labels=False)
+
+contingency = pd.crosstab(signal_q, return_t)
+chi2, p_value, dof, expected = chi2_contingency(contingency)
+
+ic = pd.Series(signal).corr(pd.Series(fwd_return), method="spearman")
+print("rank IC:", round(ic, 3))            # near zero -- linear IC misses the U-shape
+print("chi2 p-value:", round(p_value, 4))  # tiny -- the relationship is real, just not linear`,
+    trap: `Running the chi-squared test on buckets built from a small universe (say, under 50-100 names per day) without checking the expected cell counts first. The test's p-value becomes unreliable once expected counts in any cell drop much below 5, and nothing in scipy warns you about it by default.`,
+    followUp: `If the test flags a real but non-monotonic relationship, how do you actually trade it? (Not by feeding the raw signal into a linear model -- either bucket it into the discovered shape as a categorical feature, or transform it, e.g. taking the absolute value or the squared deviation from the no-effect point, into something a linear model can pick up.)`,
+  },
 ];

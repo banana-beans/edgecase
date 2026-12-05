@@ -4280,4 +4280,37 @@ print("label-aware embargo keeps rows through:", train_right["date"].max().date(
     trap: `Treating "8-K was filed on date T" as interchangeable across item types. A filed material-agreement 8-K and a furnished earnings 8-K carry different legal timeliness standards and different likelihoods that the headline content trails in a follow-up document -- collapsing them into one PIT rule mixes two different disclosure regimes.`,
     followUp: `What about an 8-K that amends a prior 8-K's item -- does the point-in-time clock reset to the amendment's filing date for that specific fact, or does the original filing date still govern? (It resets for that fact: an amendment is new information as of its own acceptance timestamp, and treating it as known on the original date is exactly the restatement-lookahead pattern that shows up elsewhere in fundamentals.)`,
   },
+  {
+    id: "qr-pit-20261205-mtime-join-not-asof-date",
+    module: "pit",
+    title: "Joining by file modification time instead of the data's own as-of date: a PIT bug with no data-side trigger",
+    difficulty: "hard",
+    question: `Your nightly feature pipeline picks each day's point-in-time factor-exposure file by selecting the most recently MODIFIED file on disk (max file mtime), rather than parsing the as-of date embedded in the filename or contents. For months this works fine. Then one week, last quarter's exposure files get silently re-saved by an unrelated storage migration, and every backtest run that week quietly reproduces last quarter's exposures for every date. What's the actual bug, and why didn't it throw an error?`,
+    thinking: `The bug is a category error: file modification time answers "when did this file last get written to disk," an infrastructure fact, while point-in-time correctness needs the answer to "what date's information does this file represent," a data fact -- and the pipeline conflated the two by using mtime as a proxy for data recency. As long as files are written exactly once, in chronological order, the proxy happens to agree with the real answer, which is exactly what makes it dangerous: it works by coincidence, not by construction, and nothing in the pipeline ever asserts the relationship it's actually relying on. A storage migration or backup restore can touch every historical file's mtime without touching a single byte of its as-of content, and "pick the most recently modified file" has no way to notice, because it was never looking at content in the first place.`,
+    answer: `The pipeline used filesystem mtime as a stand-in for the data's own as-of date, which only happens to work when files are written exactly once in order. An unrelated re-save (storage migration, backup restore) bumps every file's mtime without changing its content, so "pick the most recently modified file" silently returns the wrong quarter's data with no error, because nothing ever checked mtime against the as-of date embedded in the file itself.`,
+    python: `import pandas as pd
+
+# WRONG: trusting filesystem mtime as if it encodes the data's as-of date
+# (works by coincidence until something re-touches old files' mtimes)
+def latest_file_by_mtime(file_records: list[dict]) -> dict:
+    return max(file_records, key=lambda r: r["mtime"])
+
+# RIGHT: trust the as-of date embedded in the file itself, and assert
+# it matches what you expect before ever using it
+def latest_file_by_asof(file_records: list[dict], expected_asof: pd.Timestamp) -> dict:
+    matches = [r for r in file_records if r["asof_date"] == expected_asof]
+    if not matches:
+        raise ValueError(f"no exposure file found for as-of date {expected_asof}")
+    return matches[0]
+
+files = [
+    {"path": "exposures_q1.parquet", "asof_date": pd.Timestamp("2026-03-31"), "mtime": 100},
+    {"path": "exposures_q2.parquet", "asof_date": pd.Timestamp("2026-06-30"), "mtime": 50},
+]
+# a storage migration bumped Q1's mtime above Q2's without touching its content
+print(latest_file_by_mtime(files)["path"])          # "exposures_q1.parquet" -- wrong
+print(latest_file_by_asof(files, pd.Timestamp("2026-06-30"))["path"])  # "exposures_q2.parquet"`,
+    trap: `Treating this as a one-off infra accident instead of a modeling error. Any pipeline step that infers a data fact (as-of date, knowledge date) from an infrastructure fact (file mtime, row insertion order, a database updated_at column) has the identical failure mode -- correct only as long as the infra fact and the data fact happen to move together, with nothing enforcing that they must.`,
+    followUp: `How would you catch this kind of bug in a test, rather than in production? (Assert, on every load, that the as-of date parsed from a file's own content matches whatever the selection logic claims it picked -- a cheap invariant check that turns a silent wrong-data bug into a loud, immediate one.)`,
+  },
 ];

@@ -126,6 +126,7 @@ import { financeBatch20261201 } from "./finance-2026-12-01-b1";
 import { financeBatch20261202 } from "./finance-2026-12-02-b1";
 import { financeBatch20261203 } from "./finance-2026-12-03-b1";
 import { financeBatch20261204 } from "./finance-2026-12-04-b1";
+import { financeBatch20261205 } from "./finance-2026-12-05-b1";
 
 export type Difficulty = "easy" | "medium" | "hard";
 
@@ -266,4 +267,5 @@ export const leetcodeProblems: LeetCodeProblem[] = [
   ...financeBatch20261202,
   ...financeBatch20261203,
   ...financeBatch20261204,
+  ...financeBatch20261205,
 ];

@@ -4182,4 +4182,37 @@ print(fixed)                   # "Tech" and NaN now both show up`,
     trap: `Checking that groupby() didn't raise, or that the resulting Series "looks reasonable," is not a correctness check -- the dropped rows leave no trace in the output at all. The only reliable check is comparing a row count or .size().sum() against len(df) before trusting any groupby summary on a column that can be missing.`,
     followUp: `What if the NaN sector rows should actually be imputed from a different field, like SIC code, rather than labeled "Unknown"? (Then the fix isn't dropna=False at all -- it's filling the sector column with a real value BEFORE the groupby, so the imputed names get correctly folded into their true sector's mean instead of sitting in their own bucket.)`,
   },
+  {
+    id: "qr-data-20261205-groupby-as-index-false-merge-back",
+    module: "data",
+    title: "groupby(as_index=False) vs the default: why one merges back cleanly and the other throws a KeyError",
+    difficulty: "core",
+    question: `You write df.groupby("sector")["ret"].mean() in one notebook cell and df.groupby("sector", as_index=False)["ret"].mean() in another, then try to merge one of them back onto df on "sector". One merge works cleanly and the other throws a KeyError on "sector". What's actually different between the two outputs, and which one do you want for a merge-back?`,
+    thinking: `as_index controls whether the group key becomes the result's index or stays a plain column, and that single choice ripples into everything you do with the result afterward. With the default as_index=True, the output is indexed by sector -- there's no "sector" column anymore, so merging on it by name fails until you reset_index() or merge on the index directly. With as_index=False, pandas hands back an ordinary table with sector as a regular column, ready to merge straight back onto the original frame. The values and row count are identical either way; this is purely a reshaping choice, not a computation difference. The interview wants you to default to as_index=True mentally (that's what a bare .mean() gives you) and treat as_index=False as "give me back a flat table for this specific next step," not a setting to apply reflexively everywhere.`,
+    answer: `as_index=True (the default) makes the group key the INDEX of the result, not a column, so merging on "sector" by name fails until you call reset_index(). as_index=False keeps the group key as a plain column from the start, which is what you want right before merging the aggregate back onto the original frame.`,
+    python: `import pandas as pd
+
+df = pd.DataFrame({
+    "ticker": ["AAPL", "MSFT", "XOM", "CVX"],
+    "sector": ["Tech", "Tech", "Energy", "Energy"],
+    "ret": [0.01, 0.02, -0.01, 0.00],
+})
+
+# default as_index=True: "sector" becomes the INDEX, not a column
+by_sector = df.groupby("sector")["ret"].mean()
+print(by_sector.index.name)  # "sector" -- it's an index, not a column
+
+# there is no "sector" COLUMN here, so this merge fails
+try:
+    df.merge(by_sector, on="sector")
+except KeyError as e:
+    print("KeyError:", e)
+
+# as_index=False keeps "sector" as a plain column, ready to merge back
+by_sector_flat = df.groupby("sector", as_index=False)["ret"].mean()
+merged = df.merge(by_sector_flat, on="sector", suffixes=("", "_sector_mean"))
+print(merged)`,
+    trap: `Reaching for as_index=False reflexively on every groupby "just in case," instead of matching it to what comes next. A result you're about to .plot() or feed into another .groupby() often wants the index form, and converting every call to as_index=False just makes later reshaping (.unstack(), .reindex()) more awkward, not less.`,
+    followUp: `Does reset_index() after a default groupby give exactly the same thing as as_index=False? (Almost -- reset_index() inserts the key as a column too, but as_index=False skips building the index in the first place, which matters on a very large number of groups, and the two can differ slightly in column order when grouping by multiple keys.)`,
+  },
 ];

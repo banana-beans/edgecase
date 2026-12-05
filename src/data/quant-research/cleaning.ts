@@ -4157,4 +4157,35 @@ print(chain[["contract", "strike_adj", "multiplier_adj"]])
     trap: `Treating a special dividend like an ordinary dividend (no contract change needed) or like a stock split (strike and multiplier both scale by the same ratio) both misfire -- the real adjustment is additive on the strike and multiplicative on the multiplier, two different operations, and getting either one wrong corrupts every downstream Greek that depends on strike or notional.`,
     followUp: `How do you even know an adjustment happened, if your vendor's options feed doesn't carry an explicit corporate-action flag? (Watch for an open-interest discontinuity and a multiplier that's suddenly not a round number right at the ex-date -- that's usually the tell that a silent re-tag happened upstream.)`,
   },
+  {
+    id: "qr-cleaning-20261205-treasury-32nds-quoting",
+    module: "cleaning",
+    title: "Treasury prices quoted in 32nds: 101-16 means 101.50, not 101.16",
+    difficulty: "warmup",
+    question: `A vendor's Treasury bond price feed shows a value of 101-16 for a 10-year note. You join this straight into a numeric "price" column and compute daily returns as a pct change. The returns come out wildly wrong on days where the format shifts between something like 101-16 and 101-165. What's going on?`,
+    thinking: `Treasuries (and most government bonds) are quoted in points and 32nds, not decimal: 101-16 means 101 whole points plus 16/32, which is 101.50, not 101.16. A third digit after the hyphen, like 101-165, adds a half-32nd (so 16.5/32). Treating the hyphenated string as if it were already decimal -- or naively swapping the hyphen for a decimal point -- produces a number that's close enough to look plausible but is wrong by an amount that varies nonlinearly with the 32nds value, so the bug shows up as "noisy" returns rather than one clean, obviously-broken number. The fix has to run BEFORE any return or price calculation touches the column: parse the whole-points and 32nds parts separately and convert to true decimal, don't string-replace.`,
+    answer: `Treasury prices are quoted in 32nds: 101-16 means 101 + 16/32 = 101.50, and a trailing half-32nd digit (101-165) means 101 + 16.5/32. Swapping the hyphen for a decimal point gives a plausible-looking but wrong number; parse the whole-points and 32nds parts separately and convert to true decimal before any downstream calculation.`,
+    python: `import pandas as pd
+
+def parse_32nds(price_str: str) -> float:
+    # "101-16" -> 101 + 16/32; "101-165" -> 101 + 16.5/32 (half-32nd tick)
+    whole, frac = price_str.split("-")
+    if len(frac) == 3:
+        thirty_seconds = int(frac[:2]) + int(frac[2]) / 2
+    else:
+        thirty_seconds = int(frac)
+    return int(whole) + thirty_seconds / 32
+
+raw = pd.Series(["101-16", "101-165", "101-08", "100-00"])
+decimal_price = raw.map(parse_32nds)
+print(decimal_price.tolist())
+# [101.5, 101.515625, 101.25, 100.0]
+
+# the WRONG way, for contrast: treating the hyphen as a decimal point
+wrong = raw.str.replace("-", ".").astype(float)
+print(wrong.tolist())
+# [101.16, 101.165, 101.08, 100.0] -- plausible-looking, actually wrong`,
+    trap: `Spot-checking one or two rows after a naive str.replace("-", ".") and seeing "reasonable-looking" prices in the 100-102 range. The wrongness doesn't announce itself with an out-of-range value -- it hides inside a number that still looks like a Treasury price, just a slightly different one.`,
+    followUp: `Does this convention apply to all fixed income, or just Treasuries? (It's the dominant convention for US Treasuries and many government bonds; most corporate and credit instruments quote in plain decimal percent-of-par instead, so the parser needs to be asset-class-aware, not applied blindly to every "price" column in a mixed fixed-income universe.)`,
+  },
 ];

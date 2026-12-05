@@ -4251,4 +4251,34 @@ print("std after sector-median fill:", sector_median_filled.std())
 print("std if those rows were just dropped:", day["value_feature"].dropna().std())`,
     trap: `Checking that the imputed column "has no NaNs left" and moving on. The absence of NaN says nothing about whether the fill preserved the day's real cross-sectional variance -- a global mean fill always understates it, and the understatement gets worse exactly on the days with more missing data, which is precisely when you'd want the feature to be most trustworthy, not least.`,
   },
+  {
+    id: "qr-features-20261205-trimmed-stats-vs-winsorize",
+    module: "features",
+    title: "Trimmed mean/std vs winsorizing before z-scoring: same goal, different outlier behavior at the tails",
+    difficulty: "core",
+    question: `Two teammates both claim to be "handling outliers before z-scoring" a cross-sectional feature. One winsorizes the raw values at the 1st/99th percentile before computing mean and std. The other leaves the values untouched but computes a TRIMMED mean and std (excluding the top/bottom 1% from the statistics only) and z-scores every original value, outliers included, against those trimmed stats. For a stock sitting exactly at the median, do the two approaches give the same z-score? What about for the outlier itself?`,
+    thinking: `These are two different operations wearing similar names, and it's worth separating what each one actually changes. Winsorizing clips the VALUES themselves, so the outliers' contribution to the mean and std is capped, and every value -- including the median one -- gets z-scored against statistics computed from the now-clipped data. Trimming only changes which values go into computing the mean and std; the original values, outliers included, are what actually get z-scored, so an outlier still appears in the output at its full original magnitude, just scaled by cleaner statistics. For a name at the exact median, the two methods use slightly different mean/std inputs, so the z-scores are close but not identical. The real divergence is at the tails: winsorizing caps how extreme an outlier's own z-score can be, because its VALUE was clipped before scoring; trimming never touches the outlier's value, only the stats it's measured against, so its z-score can still be arbitrarily large.`,
+    answer: `Not exactly -- the two use different mean/std inputs so z-scores differ slightly everywhere, but the real divergence is at the tails. Winsorizing caps the outlier's own value before scoring it, bounding how extreme its z-score can be. Trimmed statistics only change the mean/std used for scoring; the outlier's original value is still what gets z-scored, so it can still produce an arbitrarily large z-score.`,
+    python: `import numpy as np
+import pandas as pd
+from scipy import stats
+
+values = pd.Series([1, 2, 3, 4, 5, 6, 7, 100])  # 100 is the outlier
+
+# winsorize: clip the VALUES, then compute mean/std from the clipped data
+lo, hi = values.quantile([0.1, 0.9])
+clipped = values.clip(lo, hi)
+z_winsorized = (clipped - clipped.mean()) / clipped.std()
+
+# trimmed stats: exclude outliers only from the mean/std calculation,
+# then z-score the ORIGINAL untouched values against those stats
+trimmed_mean = stats.trim_mean(values, proportiontocut=0.1)
+trimmed_var = stats.trim_mean((values - trimmed_mean) ** 2, proportiontocut=0.1)
+z_trimmed = (values - trimmed_mean) / np.sqrt(trimmed_var)
+
+print(z_winsorized.round(2).tolist())
+print(z_trimmed.round(2).tolist())
+# the outlier's own z-score is capped under winsorizing, not under trimming`,
+    trap: `Assuming any "outlier-robust" preprocessing step produces a bounded output. Trimmed statistics make the SCALE more robust, but do nothing to bound an individual outlier's own z-score -- if a single giant z-score dominating a downstream linear combination matters, you still need to clip the final scores or winsorize the raw values, not just trim the stats that measure them.`,
+  },
 ];

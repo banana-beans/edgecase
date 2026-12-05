@@ -4125,4 +4125,35 @@ print("gross exposure, horizon-matched:    ", np.abs(weights_right).sum())
 # SAME lambda, purely from the horizon mismatch -- not a risk preference`,
     trap: `Treating lambda as a pure, portable "risk aversion" dial that should transfer across strategies or rebalance frequencies. If mu and Sigma aren't horizon-matched, lambda is partly a disguised unit-conversion factor, and tuning it to "look right" on one horizon setup silently breaks the moment you change either the alpha's forecast horizon or the covariance lookback window.`,
   },
+  {
+    id: "qr-portfolio-20261205-stale-price-covariance-bias",
+    module: "portfolio",
+    title: "Non-synchronous trading bias: stale prices make an illiquid name look like a great diversifier",
+    difficulty: "hard",
+    question: `Your covariance matrix mixes a heavily-traded large cap with a thinly-traded micro cap that sometimes goes a day or two without a print (its "close" is really a stale carried-forward price). Measured on daily closes, the micro cap's volatility looks unusually low and its correlation to everything else looks unusually low too. The optimizer responds by giving it a large allocation, as if it were a great diversifier. What's actually going on?`,
+    thinking: `A price that doesn't update isn't reporting zero volatility, it's failing to report AT ALL on those days -- and a naive close-to-close return calculation can't tell the difference, since every stale day computes to a return of exactly zero. A return of exactly zero contributes nothing to either the variance sum or the cross-product sum with another asset's return, so it mechanically drags down both the measured variance and the measured covariance. This is the classic non-synchronous trading bias (the Scholes-Williams problem): infrequent trading shrinks both an asset's own measured variance and its measured correlation with assets that trade every day, making an illiquid name look like a safer, better diversifier than it actually is. An optimizer handed this understated risk and understated correlation does exactly what an error maximizer does -- it leans hard into whatever looks best, which here is a measurement artifact, not a real diversification benefit.`,
+    answer: `Stale pricing from infrequent trading mechanically shrinks both the illiquid name's measured variance and its measured correlation with everything else, because a non-trading day shows up as a return of exactly zero, contributing nothing to either statistic -- the classic non-synchronous trading (Scholes-Williams) bias. The optimizer, seeing artificially low risk and correlation, overallocates to what looks like a great diversifier but is really a measurement artifact; the fix is a liquidity floor or a Scholes-Williams-style correction, not trusting the raw close-to-close covariance.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+n = 500
+
+true_micro_ret = rng.normal(scale=0.03, size=n)        # genuinely volatile, correlated
+market_ret = rng.normal(scale=0.015, size=n)
+true_micro_ret += 0.5 * market_ret                      # real correlation to the market
+
+# simulate the micro cap only printing on 40% of days -- other days repeat
+# the prior close, so the MEASURED return on a stale day is exactly zero
+trades = rng.random(n) < 0.4
+measured_micro_ret = np.where(trades, true_micro_ret, 0.0)
+
+print("true corr:     ", round(np.corrcoef(true_micro_ret, market_ret)[0, 1], 3))
+print("measured corr: ", round(np.corrcoef(measured_micro_ret, market_ret)[0, 1], 3))
+print("true std:      ", round(true_micro_ret.std(), 4))
+print("measured std:  ", round(measured_micro_ret.std(), 4))
+# both measured numbers are pulled toward zero -- not because the asset
+# got safer, but because stale days inject fake zero returns`,
+    trap: `Fixing this by forward-filling or interpolating the stale price. Forward-fill is exactly what produced the zero return in the first place; interpolation smooths it slightly differently but still manufactures returns that were never observed. The real fix estimates the asset's true return process over a longer or less stale-sensitive window, or applies an explicit non-synchronous-trading correction.`,
+    followUp: `Does this bias get better or worse at a weekly or monthly sampling frequency instead of daily? (Better -- over a longer window, a genuinely active week usually includes at least one real print, so a coarser-frequency covariance matrix is less contaminated by stale-price zeros than a daily one, which is one reason some shops deliberately estimate covariance at a lower frequency than they trade.)`,
+  },
 ];
