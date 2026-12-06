@@ -4144,4 +4144,37 @@ print("conditional (active days only):", round(conditional, 2))
     trap: `Picking whichever of the two numbers is higher and reporting just that one without labeling it. A tearsheet that silently switches between calendar-time and active-time Sharpe across different strategies in the same comparison makes two books look more or less comparable than they actually are.`,
     followUp: `How should a multi-strategy allocator handle this when comparing strategies with different amounts of downtime? (Report both numbers explicitly, and also track utilization -- the fraction of calendar time actually deployed -- since a strategy with a great conditional Sharpe but low utilization is also tying up less capital elsewhere, which the Sharpe ratio alone can't tell you.)`,
   },
+  {
+    id: "qr-analytics-20261206-sharpe-blind-to-skew",
+    module: "analytics",
+    title: "Two strategies can share an identical Sharpe ratio while one is quietly funding small wins with rare large losses",
+    difficulty: "warmup",
+    question: `Two strategies have identical Sharpe ratios of 1.2 over the same three-year backtest. Strategy A's daily returns are roughly symmetric; Strategy B's are strongly negatively skewed -- frequent small gains, with occasional sharp losses. Does the identical Sharpe ratio mean these two strategies carry the same risk, and what is Sharpe structurally unable to see here?`,
+    thinking: `Sharpe ratio is built from only the first two moments of the return distribution -- mean and standard deviation -- so any information living in the SHAPE of the distribution beyond those two numbers is invisible to it by construction. Negative skew (probability mass stretched into the loss tail: a "small frequent wins, rare large losses" profile common in option-selling, carry, and some mean-reversion strategies) can produce a return series with exactly the same mean and standard deviation as a symmetric series, yet the two are very different bets: the symmetric strategy's worst days are about as bad as its best days are good, while the negatively-skewed one is quietly accumulating small gains most of the time, funded by a smaller number of much larger losses -- a classic profile for a strategy that's implicitly selling insurance against a tail event. Two statistics that DO see this are skewness (the third standardized moment) and kurtosis (the fourth, tail-heaviness), and more practically, looking at max drawdown and the loss tail directly, or a downside-only measure like the Sortino ratio, rather than trusting a single risk number built to treat upside and downside volatility symmetrically.`,
+    answer: `No -- Sharpe is built from only the first two moments (mean and standard deviation), so it's structurally blind to the shape of the return distribution beyond that. Strategy B's negative skew means it's funding frequent small gains with a smaller number of much larger losses -- a classic insurance-selling or some mean-reversion profile -- which carries a materially different risk-of-ruin and drawdown profile than a symmetric return series with the identical mean and standard deviation. Check skewness and kurtosis directly, and look at a downside-focused measure like the Sortino ratio or max drawdown, rather than trusting an identical Sharpe to mean identical risk.`,
+    python: `import numpy as np
+from scipy.stats import skew
+
+rng = np.random.default_rng(7)
+n = 750
+
+# Strategy A: roughly symmetric daily returns
+strat_a = rng.normal(loc=0.0008, scale=0.012, size=n)
+
+# Strategy B: engineered to share A's mean and std but with strong
+# negative skew -- frequent small gains, occasional sharp losses
+wins = rng.normal(loc=0.0015, scale=0.006, size=n)
+is_loss = rng.random(n) < 0.08
+strat_b = np.where(is_loss, rng.normal(loc=-0.03, scale=0.01, size=n), wins)
+strat_b = strat_b - strat_b.mean() + 0.0008  # match A's mean
+strat_b = strat_b / strat_b.std() * 0.012    # match A's std
+
+sharpe_a = strat_a.mean() / strat_a.std() * np.sqrt(252)
+sharpe_b = strat_b.mean() / strat_b.std() * np.sqrt(252)
+print("Sharpe A:", round(sharpe_a, 2), " Sharpe B:", round(sharpe_b, 2))
+print("skew A:  ", round(skew(strat_a), 2), " skew B:  ", round(skew(strat_b), 2))
+print("worst day A:", round(strat_a.min(), 4), " worst day B:", round(strat_b.min(), 4))`,
+    trap: `Ranking or sizing strategies purely by Sharpe ratio when comparing one with a symmetric-looking track record against one with structurally negative skew (option-selling, some carry trades, short-vol). The two can show identical Sharpe for years right up until the negatively-skewed one's tail event finally shows up, which Sharpe gave zero advance warning of.`,
+    followUp: `Would the Sortino ratio (using only downside deviation in the denominator) have flagged Strategy B as worse even over the same three years the Sharpe ratios matched? (Likely yes, directionally -- Sortino only penalizes below-target volatility, so a strategy whose variance comes disproportionately from the downside gets a worse downside-deviation number even if its overall standard deviation matches a symmetric strategy's, though with only 3 years of data the occasional-large-loss tail may still be too thin to have fired even once, which is itself the deeper point: short-sample risk statistics can look fine purely because the bad outcome hasn't happened yet, not because it's not there.)`,
+  },
 ];

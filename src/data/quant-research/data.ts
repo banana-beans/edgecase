@@ -4215,4 +4215,31 @@ print(merged)`,
     trap: `Reaching for as_index=False reflexively on every groupby "just in case," instead of matching it to what comes next. A result you're about to .plot() or feed into another .groupby() often wants the index form, and converting every call to as_index=False just makes later reshaping (.unstack(), .reindex()) more awkward, not less.`,
     followUp: `Does reset_index() after a default groupby give exactly the same thing as as_index=False? (Almost -- reset_index() inserts the key as a column too, but as_index=False skips building the index in the first place, which matters on a very large number of groups, and the two can differ slightly in column order when grouping by multiple keys.)`,
   },
+  {
+    id: "qr-data-20261206-timestamp-nanosecond-overflow",
+    module: "data",
+    title: "pd.to_datetime raises OutOfBoundsDatetime on a perfectly valid date outside roughly 1677-2262",
+    difficulty: "core",
+    question: `You're loading a vendor file of company founding dates -- some going back to the 1700s -- into a DataFrame column, then calling pd.to_datetime() on it. For a handful of rows the call raises OutOfBoundsDatetime, even though the string is a perfectly valid calendar date like "1788-01-01". What's actually going on, and how do you fix it without just dropping those rows?`,
+    thinking: `pandas's default Timestamp stores time as a single int64 count of nanoseconds since 1970-01-01, and an int64 can only count so high -- that fixes the representable range to roughly 1677-09-21 through 2262-04-11, regardless of how obviously valid the calendar date itself is. "1788-01-01" is a real date, but it's about 180 years before the ns-resolution counter's left edge, so the default parser has nowhere to put it and raises rather than silently wrapping around or truncating. The fix isn't to avoid datetime dtypes for old dates -- pandas 2.x supports coarser resolutions (seconds, milliseconds) for datetime64, and the same int64 counter at SECOND resolution spans roughly plus or minus 292 billion years, comfortably covering any real calendar date. Parsing directly into that coarser resolution sidesteps the overflow entirely, rather than catching the exception and discarding the row.`,
+    answer: `pd.to_datetime defaults to nanosecond-resolution int64 timestamps, which can only represent roughly 1677-09-21 through 2262-04-11 -- a date like 1788-01-01 is valid on the calendar but falls outside that counter's range, so parsing raises rather than silently corrupting it. Fix it by parsing into a coarser resolution dtype, like datetime64[s], whose same int64 counter spans roughly plus or minus 292 billion years and easily covers any real date, instead of catching the exception and dropping the row.`,
+    python: `import numpy as np
+import pandas as pd
+
+df = pd.DataFrame({"founded": ["1788-01-01", "1992-05-14", "2015-03-20"]})
+
+# default to_datetime assumes nanosecond resolution -- an int64 count of
+# ns since 1970, which can only span roughly 1677-09-21 to 2262-04-11
+try:
+    pd.to_datetime(df["founded"])
+except pd.errors.OutOfBoundsDatetime as e:
+    print("OutOfBoundsDatetime:", str(e)[:60])
+
+# fix: parse at SECOND resolution instead, where the same int64 counter
+# spans roughly +/- 292 billion years -- plenty for any real calendar date
+df["founded_fixed"] = np.array(df["founded"], dtype="datetime64[s]")
+print(df["founded_fixed"].dt.year.tolist())`,
+    trap: `Wrapping the parse in a try/except and falling back to errors="coerce". That turns the out-of-range row into NaT, which looks like ordinary missing data -- it hides that the date was perfectly valid and representable, just not at the default nanosecond resolution.`,
+    followUp: `What about the other direction -- a bond maturing in the year 2300? (Same overflow, opposite edge -- the nanosecond range ends 2262-04-11, so a 2300 maturity date needs the identical coarser-resolution fix, or storing it as a plain Python date/object column if you never need vectorized datetime arithmetic on it.)`,
+  },
 ];

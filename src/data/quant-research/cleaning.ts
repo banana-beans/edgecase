@@ -4188,4 +4188,41 @@ print(wrong.tolist())
     trap: `Spot-checking one or two rows after a naive str.replace("-", ".") and seeing "reasonable-looking" prices in the 100-102 range. The wrongness doesn't announce itself with an out-of-range value -- it hides inside a number that still looks like a Treasury price, just a slightly different one.`,
     followUp: `Does this convention apply to all fixed income, or just Treasuries? (It's the dominant convention for US Treasuries and many government bonds; most corporate and credit instruments quote in plain decimal percent-of-par instead, so the parser needs to be asset-class-aware, not applied blindly to every "price" column in a mixed fixed-income universe.)`,
   },
+  {
+    id: "qr-cleaning-20261206-halt-flag-restated",
+    module: "cleaning",
+    title: "An exchange's halt log gets corrected weeks later -- the bad data has no price anomaly for an outlier filter to catch",
+    difficulty: "hard",
+    question: `Your historical tick database has a boolean is_halted column sourced from the exchange's official halt log, and you use it to exclude halted periods when computing a volatility feature. Weeks later the exchange publishes a corrected halt log for a date three months ago: a halt originally logged as 10:45-10:47 actually ran until 10:53, due to a processing error in the original feed. Your volatility feature for that stock-day was already computed and cached. What's the actual risk here, and how is it different from a bad price print?`,
+    thinking: `A bad price print is a MAGNITUDE anomaly -- a statistical outlier filter (a rolling MAD, a z-score threshold) can catch it because the number itself looks wrong relative to its neighbors. A mislabeled halt window is a CATEGORICAL/structural error instead: the six extra minutes of ticks that should have been excluded look like perfectly ordinary trades, with no magnitude anomaly anywhere for a price-based filter to flag. The damage is entirely downstream, in anything that conditioned on is_halted being correct -- a volatility feature computed "only over non-halted ticks" now silently includes (or excludes) the wrong six minutes, and the resulting number itself carries no fingerprint pointing back at the cause. Operational/market-structure fields (halt status, short-sale-restriction flags, LULD bands) tend to get treated as permanent ground truth once ingested, unlike prices, which almost everyone already expects to need ongoing cleaning -- but exchanges do issue corrections to these logs, for the same reasons they correct busted trades. The fix mirrors fundamentals-restatement discipline, just applied to a boolean/categorical field: version it with a last-confirmed date, and re-run dependent features once a correction lands, rather than assuming the flag was permanent the moment it was first ingested.`,
+    answer: `Bad price prints are magnitude anomalies a statistical outlier filter can catch; a corrected halt window is a categorical/structural error instead -- the extra six minutes of ticks look like perfectly ordinary trades, so there's nothing for a price-based filter to flag. The real risk is entirely downstream: anything that conditioned on is_halted being correct (like a volatility feature computed only over non-halted ticks) is silently wrong with no statistical fingerprint pointing at why. Treat operational fields like halt status the same way you'd treat a restated fundamental -- version them with a last-confirmed date, and re-run dependent features once the exchange issues a correction, instead of assuming a flag is permanent ground truth once ingested.`,
+    python: `import pandas as pd
+
+# cached feature run: computed using the halt log AS IT STOOD when the
+# feature was first built
+original_halts = pd.DataFrame({
+    "ticker": ["XYZ"],
+    "halt_start": pd.to_datetime(["2026-09-02 10:45:00"]),
+    "halt_end": pd.to_datetime(["2026-09-02 10:47:00"]),
+})
+
+# the exchange's corrected log, published weeks later
+corrected_halts = pd.DataFrame({
+    "ticker": ["XYZ"],
+    "halt_start": pd.to_datetime(["2026-09-02 10:45:00"]),
+    "halt_end": pd.to_datetime(["2026-09-02 10:53:00"]),  # ran 6 min longer
+})
+
+merged = original_halts.merge(
+    corrected_halts, on="ticker", suffixes=("_cached", "_corrected")
+)
+# a correction exists if the window actually changed -- flag for recompute
+merged["needs_recompute"] = merged["halt_end_cached"] != merged["halt_end_corrected"]
+print(merged[["ticker", "halt_end_cached", "halt_end_corrected", "needs_recompute"]])
+
+# nothing about the raw tick PRICES in the extra 6 minutes looks anomalous --
+# a price-based bad-tick filter would never surface this on its own`,
+    trap: `Assuming a price-based outlier/bad-tick filter would eventually catch this kind of error because "bad data usually looks bad." A mislabeled halt window doesn't corrupt any individual print's price or size -- it corrupts which ticks a downstream feature includes or excludes, which is invisible to any check that only looks at price magnitude.`,
+    followUp: `If you can't afford to re-run every historical feature every time the exchange issues a correction, how would you prioritize which stock-days to recompute first? (Rank by how much the correction actually changed the classification window relative to that name's trading activity in it -- minutes of reclassified time times that stock's typical volume or volatility in that window -- rather than recomputing uniformly or only when someone happens to notice a downstream number look off.)`,
+  },
 ];

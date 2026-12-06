@@ -4281,4 +4281,38 @@ print(z_trimmed.round(2).tolist())
 # the outlier's own z-score is capped under winsorizing, not under trimming`,
     trap: `Assuming any "outlier-robust" preprocessing step produces a bounded output. Trimmed statistics make the SCALE more robust, but do nothing to bound an individual outlier's own z-score -- if a single giant z-score dominating a downstream linear combination matters, you still need to clip the final scores or winsorize the raw values, not just trim the stats that measure them.`,
   },
+  {
+    id: "qr-features-20261206-rolling-rank-universe-drift",
+    module: "features",
+    title: "Rolling-averaging a daily cross-sectional percentile rank across a universe-size change blends two different competitive fields",
+    difficulty: "core",
+    question: `You build a momentum feature as the 5-day rolling average of each stock's daily cross-sectional percentile rank, intending a smoothed version of "where does this stock typically rank." Your universe grows from 800 to 2000 names over the backtest as new listings get added. Is averaging five consecutive days' percentile ranks together still a clean, comparable quantity once the universe size has changed mid-window, and what if anything needs fixing?`,
+    thinking: `A percentile rank (rank(pct=True)) is already normalized to that day's own peer count -- it divides by however many names were ranked that day, so a value of 0.80 means "better than 80% of today's universe" whether the universe has 800 names or 2000. That's a meaningfully different, safer starting point than averaging raw ordinal ranks, whose scale itself depends on universe size. But normalized scale isn't the same as equal measurement precision: a percentile computed from 800 names is a coarser grid than one from 2000 names, so two days' 0.80 values carry different amounts of real information even though they print identically. If the universe size jumps sharply inside the averaging window -- a batch of new listings added partway through -- you're averaging across two meaningfully different competitive fields that happen to share the same 0-1 scale, not two days of the same field. The fix isn't to distrust percentile averaging in general, it's to track universe size alongside the rank and flag or widen uncertainty specifically around known universe-size discontinuities, rather than assuming a rolling average is always apples-to-apples just because every input looks like a clean fraction.`,
+    answer: `Percentile rank is already normalized to each day's own peer count, so unlike averaging raw ordinal ranks, averaging percentile ranks across days with different universe sizes is directionally fine -- a 0.80 means "top 20% of that day's universe" whether it's 800 or 2000 names. The real risk is granularity and discontinuity: a percentile from a smaller universe is a coarser, noisier measurement, and if the universe size jumps sharply inside your averaging window, you're blending two meaningfully different competitive fields that happen to share the same scale. Track universe size alongside the rank and flag or widen uncertainty right around known universe-size discontinuities, rather than assuming the rolling average is always comparable just because its inputs are percentages.`,
+    python: `import pandas as pd
+import numpy as np
+
+rng = np.random.default_rng(3)
+dates = pd.date_range("2026-01-01", periods=5, freq="B")
+
+# universe grows from 800 to 2000 names mid-window -- a batch of
+# new listings gets added starting day 3
+universe_sizes = [800, 800, 2000, 2000, 2000]
+
+records = []
+for d, n in zip(dates, universe_sizes):
+    scores = rng.normal(size=n)
+    pct_rank = pd.Series(scores).rank(pct=True)
+    # track one name's percentile each day, plus that day's universe size
+    records.append({"date": d, "pct_rank": pct_rank.iloc[0], "universe_n": n})
+
+panel = pd.DataFrame(records)
+panel["rolling_rank"] = panel["pct_rank"].rolling(5).mean()
+print(panel)
+# the rolling average blends ranks measured against 800-name days
+# with ranks measured against 2000-name days -- same 0-1 scale,
+# different measurement granularity, right where universe_n jumps`,
+    trap: `Assuming any feature already scaled to 0-1 (percentiles, z-scores, min-max) is automatically safe to average across time, since "they're all on the same scale." Same scale does not mean same measurement precision -- a percentile from a tiny peer set and one from a huge peer set look identical but carry very different amounts of real information.`,
+    followUp: `Would the problem be worse or better if you rolling-averaged RAW ordinal rank (1, 2, 3...) instead of percentile rank across the same universe-size change? (Much worse -- raw rank's scale itself depends on universe size, so rank 400 means "median" in an 800-name universe but "top 20%" in a 2000-name universe; percentile rank at least fixes the scale, even though it can't fix the underlying granularity difference.)`,
+  },
 ];

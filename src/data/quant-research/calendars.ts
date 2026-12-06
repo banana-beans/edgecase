@@ -4000,4 +4000,32 @@ print(trades)`,
     trap: `Treating "T+2" as settlement arithmetic you can hardcode once and forget -- the same mistake as hardcoding a holiday list. Both are regulatory facts with effective dates, and both need a lookup keyed by date, not a constant baked into the code.`,
     followUp: `Does the settlement cycle change also affect Reg T margin timing in the backtest? (Yes -- buying-power and margin calculations that assume a specific settlement lag for cash availability need the same date-indexed lookup, otherwise they compute buying power under the wrong cycle on one side of a change date.)`,
   },
+  {
+    id: "qr-calendars-20261206-dayofweek-monday-zero",
+    module: "calendars",
+    title: "pandas' dayofweek convention is Monday=0: the number that's wrong in exactly one other library you've used",
+    difficulty: "warmup",
+    question: `You filter a panel to Friday-only rebalance rows with df[df.index.dayofweek == 4]. A teammate skimming the code assumes dayofweek == 4 must mean something else and asks what numbering pandas actually uses. What's the convention, and what's a safer way to write this filter so nobody has to memorize the mapping?`,
+    thinking: `pandas' .dt.dayofweek follows Python's own datetime.weekday() convention: Monday is 0, Tuesday is 1, ... Sunday is 6, so Friday is 4. That's internally consistent, but it's exactly the kind of small fact that's trivially wrong when a number gets carried over from a different convention -- Excel's WEEKDAY() defaults to Sunday=1 through Saturday=7, and plenty of other languages and libraries start the week on Sunday at 0. A bare integer filter gives no hint to a reader (or to future-you) which convention it's using, and a copy-pasted "== 5" from a Sunday-start system silently rebalances on Saturday here instead of the intended day. The fix isn't to memorize pandas' mapping correctly forever -- it's to stop writing code that depends on anyone having memorized it, by filtering on the name instead of the number.`,
+    answer: `pandas' dayofweek is Monday=0 through Sunday=6 (the same convention as Python's datetime.weekday()), so Friday is 4 -- but trusting the bare integer is exactly the kind of thing that silently breaks when ported from a library with a different convention, like Excel's WEEKDAY() (Sunday=1). Prefer .dt.day_name() == "Friday" for self-documenting code, or define a named constant once (FRIDAY = 4) instead of re-deriving or copy-pasting the number at every call site.`,
+    python: `import pandas as pd
+
+dates = pd.date_range("2026-12-01", periods=7, freq="D")
+df = pd.DataFrame({"date": dates})
+
+# pandas dayofweek: Monday=0, Tuesday=1, ... Sunday=6 -- same as python's
+# datetime.weekday(), NOT the same as Excel's WEEKDAY() (Sunday=1..7)
+df["dayofweek"] = df["date"].dt.dayofweek
+df["day_name"] = df["date"].dt.day_name()
+print(df)
+
+# bare integer filter -- correct, but reads like it could mean any day
+friday_only = df[df["dayofweek"] == 4]
+
+# self-documenting filter -- no one has to look up the numbering
+friday_only_readable = df[df["day_name"] == "Friday"]
+print(friday_only_readable["date"].tolist())`,
+    trap: `Porting a day-of-week filter from a spreadsheet model or another language without checking its convention first. The same integer means a different day in Excel's WEEKDAY(), pandas' dayofweek, and plenty of other libraries' own weekday functions, so a straight copy-paste of a numeric comparison silently rebalances on the wrong day with no error anywhere.`,
+    followUp: `Does .dt.dayofweek know anything about whether that date was actually a trading day? (No -- it's a pure calendar calculation; Friday 2026-12-25 is dayofweek 4 just like any other Friday, even though it's a market holiday, so a day-of-week filter still needs to be combined with a real exchange calendar before it's used to pick rebalance dates.)`,
+  },
 ];

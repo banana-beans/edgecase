@@ -4156,4 +4156,39 @@ print("measured std:  ", round(measured_micro_ret.std(), 4))
     trap: `Fixing this by forward-filling or interpolating the stale price. Forward-fill is exactly what produced the zero return in the first place; interpolation smooths it slightly differently but still manufactures returns that were never observed. The real fix estimates the asset's true return process over a longer or less stale-sensitive window, or applies an explicit non-synchronous-trading correction.`,
     followUp: `Does this bias get better or worse at a weekly or monthly sampling frequency instead of daily? (Better -- over a longer window, a genuinely active week usually includes at least one real print, so a coarser-frequency covariance matrix is less contaminated by stale-price zeros than a daily one, which is one reason some shops deliberately estimate covariance at a lower frequency than they trade.)`,
   },
+  {
+    id: "qr-portfolio-20261206-execution-schedule-vs-target-weights",
+    module: "portfolio",
+    title: "Target weights are a destination, not a trade ticket: instantaneous execution ignores the impact-vs-timing-risk tradeoff",
+    difficulty: "hard",
+    question: `Your mean-variance optimizer outputs a new set of target weights every morning. The simplest implementation sends orders to trade the full delta to target immediately at the open. For a large relative-value book trading less-liquid names, is instantaneous execution to the optimizer's target actually optimal, or does the optimizer's output need a second layer of decision-making before it becomes a trade?`,
+    thinking: `Separate "what to hold" from "how to get there." The optimizer answers the first question -- the expected-return, risk, and cost tradeoff over a holding period -- but it typically charges only a simple, one-shot transaction-cost penalty to produce that target, not a genuine multi-day execution trajectory. "How to get there" is a separate optimization with its own time dimension: market impact cost grows, often convexly, with how FAST you trade, while timing risk -- the cost of sitting away from target while the market moves against you -- grows the LONGER you wait to finish. An Almgren-Chriss-style framework formalizes exactly this tradeoff and produces an actual optimal trading horizon that's neither instant (all impact, no patience) nor indefinitely slow (all timing risk, no urgency). Treating the optimizer's weights as an instruction to trade instantly implicitly assumes execution is frictionless, a much stronger assumption than the optimizer's own simplified cost term already makes -- especially costly for an illiquid name where spreading the trade over several days meaningfully cuts impact at the price of a few days of tracking error against the target.`,
+    answer: `Instantaneous execution is rarely optimal for a large or illiquid rebalance -- the optimizer's target weight answers "what should I hold," a separate question from "how fast should I trade there," and that second question has its own tradeoff: market impact cost grows, often convexly, with how fast you trade, while timing risk -- sitting away from target while prices move -- grows with how long you wait. An Almgren-Chriss-style optimal execution schedule explicitly balances those two costs to find a trading horizon that's neither instant nor indefinitely slow. Treating the optimizer's output as a trade-it-all-now instruction effectively assumes frictionless execution, a much stronger assumption than the optimizer's own simplified transaction-cost term already makes.`,
+    python: `import numpy as np
+
+# toy Almgren-Chriss-style tradeoff: total expected cost as a function
+# of execution horizon T (in days) to trade a fixed notional to target
+notional = 10_000_000
+daily_vol = 0.02          # 2% daily price vol -- drives timing risk
+impact_coef = 0.15        # impact cost coefficient per unit of trading rate
+
+T = np.arange(1, 11)       # candidate execution horizons, in days
+trade_rate = notional / T  # faster horizon -> higher daily trading rate
+
+# impact cost falls as you spread the trade out (lower rate per day)
+impact_cost = impact_coef * (trade_rate / notional) ** 2 * notional * T
+# timing risk grows the longer the position sits away from target,
+# since there's more time for the price to drift before you're done
+timing_risk = daily_vol * np.sqrt(T) * notional * 0.01
+
+total_cost = impact_cost + timing_risk
+best_T = T[np.argmin(total_cost)]
+print("impact cost by horizon:", np.round(impact_cost, 0))
+print("timing risk by horizon:", np.round(timing_risk, 0))
+print("optimal horizon (days):", best_T)
+# neither T=1 (all impact, no patience) nor T=10 (all timing risk,
+# no urgency) minimizes total cost -- the optimum sits in between`,
+    trap: `Assuming a more sophisticated mean-variance optimizer with a built-in transaction-cost term has already solved this. Most portfolio-level cost terms are a flat or participation-rate-based penalty applied once to decide the target weight itself -- they don't model a multi-day execution trajectory, which is a genuinely separate optimization with its own time dimension, usually solved by the execution desk or a dedicated scheduling algorithm, not inside the portfolio optimizer's own objective.`,
+    followUp: `If the signal driving the target weight decays quickly (a fast mean-reversion alpha, say with a 2-day half-life), does that change how much execution delay you can tolerate relative to a slow 6-month value signal reaching the same target weight? (Yes, and it cuts against patience -- a fast-decaying signal's edge erodes while you're still executing, so the timing-risk side of the tradeoff effectively gets a second, signal-decay-driven cost on top of ordinary price-timing risk, pushing the optimal execution horizon shorter even though the position itself might be no more illiquid than before.)`,
+  },
 ];

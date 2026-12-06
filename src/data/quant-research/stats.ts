@@ -4364,4 +4364,26 @@ print("chi2 p-value:", round(p_value, 4))  # tiny -- the relationship is real, j
     trap: `Running the chi-squared test on buckets built from a small universe (say, under 50-100 names per day) without checking the expected cell counts first. The test's p-value becomes unreliable once expected counts in any cell drop much below 5, and nothing in scipy warns you about it by default.`,
     followUp: `If the test flags a real but non-monotonic relationship, how do you actually trade it? (Not by feeding the raw signal into a linear model -- either bucket it into the discovered shape as a categorical feature, or transform it, e.g. taking the absolute value or the squared deviation from the no-effect point, into something a linear model can pick up.)`,
   },
+  {
+    id: "qr-stats-20261206-tstat-nonlinear-significance",
+    module: "stats",
+    title: "A t-stat of 4 isn't \"twice as significant\" as a t-stat of 2 -- the mapping to p-value is highly nonlinear",
+    difficulty: "warmup",
+    question: `Signal A has a t-stat of 2.0 on its IC; Signal B, tested on the same universe and time period, has a t-stat of 4.0. Is Signal B "twice as significant" as Signal A, and if not, how should you actually think about the gap between those two numbers?`,
+    thinking: `A t-stat isn't a percentage or a 0-to-100 confidence score -- it's a count of standard errors the estimate sits away from zero, and the quantity you actually care about, the p-value, is a highly nonlinear function of it. Under a normal approximation the two-sided tail probability shrinks roughly like exp(-t^2/2), so equal-sized increases in t-stat produce wildly different-sized drops in p-value depending on where you start: going from t=0 to t=1 only drops p from 1.0 to about 0.32, while going from t=3 to t=4 -- the same +1 step -- drops p from about 0.0027 to about 0.00006, a roughly 45x change. So Signal B's t-stat of 4 isn't "twice as significant" as Signal A's t-stat of 2 in any useful sense: Signal A sits at p of about 0.045, barely past the conventional 0.05 bar, a coin-flip-adjacent result, while Signal B sits at p of about 0.00006, overwhelming evidence against the null. Comparing two results by the raw ratio of their t-stats, instead of by the p-values or economic sizes they actually imply, is the mistake to avoid.`,
+    answer: `No -- a t-stat measures standard errors from zero, and the probability it maps to shrinks roughly like exp(-t^2/2), which is highly nonlinear. Signal A's t-stat of 2 corresponds to a two-sided p-value around 0.045 (barely past the conventional 0.05 cutoff), while Signal B's t-stat of 4 corresponds to a p-value around 0.00006 -- on the order of 700 times smaller, not twice as small. Compare results by the p-value (or the economic size of the effect) they imply, not by the raw ratio of two t-stats.`,
+    python: `from scipy.stats import norm
+
+for t in [1.0, 2.0, 3.0, 4.0]:
+    p_two_sided = 2 * (1 - norm.cdf(t))
+    print(f"t = {t}: two-sided p = {p_two_sided:.6f}")
+
+# going from t=2 to t=4 looks like "doubling" the t-stat, but the
+# p-value drops by a factor of roughly 700, not by a factor of 2
+p_at_2 = 2 * (1 - norm.cdf(2.0))
+p_at_4 = 2 * (1 - norm.cdf(4.0))
+print("ratio of p-values:", round(p_at_2 / p_at_4, 1))`,
+    trap: `Treating the t-stat itself as an intuitive linear scale -- for instance assuming a t-stat of 3 is "50% more significant" than a t-stat of 2. The t-stat is linear in standard errors by construction, but the quantity you actually care about, how surprising the result would be under the null, is not linear in the t-stat at all.`,
+    followUp: `Does this nonlinearity cut the same way at the OTHER end of the scale -- going from t=0.1 to t=0.5? (No, it's the opposite there -- near zero the tail probability is close to 1 regardless, so the same-sized step in t-stat barely moves the p-value at all; the nonlinearity is strongest out in the tail, which is exactly where most real significance decisions actually get made.)`,
+  },
 ];

@@ -4313,4 +4313,42 @@ print(latest_file_by_asof(files, pd.Timestamp("2026-06-30"))["path"])  # "exposu
     trap: `Treating this as a one-off infra accident instead of a modeling error. Any pipeline step that infers a data fact (as-of date, knowledge date) from an infrastructure fact (file mtime, row insertion order, a database updated_at column) has the identical failure mode -- correct only as long as the infra fact and the data fact happen to move together, with nothing enforcing that they must.`,
     followUp: `How would you catch this kind of bug in a test, rather than in production? (Assert, on every load, that the as-of date parsed from a file's own content matches whatever the selection logic claims it picked -- a cheap invariant check that turns a silent wrong-data bug into a loud, immediate one.)`,
   },
+  {
+    id: "qr-pit-20261206-consensus-estimate-contributor-roster",
+    module: "pit",
+    title: "A backdated analyst consensus estimate needs the as-of contributor ROSTER, not just each analyst's as-of value",
+    difficulty: "core",
+    question: `You pull "consensus EPS estimate as of March 1" from your data vendor for a backtest trading on earnings-estimate revisions. The vendor's consensus field is built by averaging every analyst's most recent individual estimate at query time, filtered to each analyst's estimate as of that date. Even with that filter, is this number actually what the market knew on March 1? What's the subtlety that a simple single-value vintage fix doesn't fully solve?`,
+    thinking: `A single reported figure like EPS or GDP has one publication event, so a vintage table keyed on (period, as_of_date) cleanly reconstructs what was known on any historical date. A consensus estimate is structurally different -- it's an aggregate across many analysts, each of whom revises on their own schedule, and some of whom start or stop covering the name entirely over time. Filtering each analyst's OWN estimate to its as-of date fixes the timing of each individual input, but it doesn't fix the ROSTER: if the reconstruction is built by taking today's panel of analysts who currently cover the stock and asking what they thought back then, an analyst who dropped coverage after March 1 is invisible to the backdated consensus, even though their estimate was a real, live part of market consensus on that date. This is a composition/attrition bug layered on top of the usual vintage problem -- correctly timing each contributor's value isn't enough if the SET of contributors used to reconstruct the aggregate has also silently drifted between "then" and "now."`,
+    answer: `Not necessarily -- filtering each analyst's own estimate to its as-of date fixes the timing of each individual input, but a consensus is an aggregate across many analysts who each revise asynchronously and some of whom start or stop covering the name over time. If the backdated consensus is built from today's covering-analyst panel rather than from whoever genuinely covered the name as of March 1, an analyst who dropped coverage after March 1 silently vanishes from the historical reconstruction even though their estimate was real, live consensus input on that date. The usual single-value vintage fix isn't enough on its own -- you also need the as-of contributor roster, not just each contributor's as-of value.`,
+    python: `import pandas as pd
+
+# each analyst's own estimate history -- when it was set, and when
+# (if ever) that analyst dropped coverage of the name
+estimates = pd.DataFrame({
+    "analyst": ["A", "A", "B", "C", "C"],
+    "estimate": [2.10, 2.15, 2.00, 2.20, 2.05],
+    "as_of": pd.to_datetime(
+        ["2026-02-01", "2026-03-10", "2026-02-15", "2026-01-20", "2026-02-25"]
+    ),
+    "coverage_dropped": pd.to_datetime([None, None, None, "2026-02-20", None]),
+})
+
+def consensus_asof(df: pd.DataFrame, as_of_date: pd.Timestamp) -> float:
+    # each analyst's latest estimate known by as_of_date...
+    known = df[df["as_of"] <= as_of_date]
+    latest = known.sort_values("as_of").groupby("analyst").tail(1)
+    # ...but drop anyone whose coverage had already ended by as_of_date --
+    # this is the piece a naive "filter today's covering analysts" misses
+    still_covering = latest["coverage_dropped"].isna() | (
+        latest["coverage_dropped"] > as_of_date
+    )
+    return latest.loc[still_covering, "estimate"].mean()
+
+march_1 = pd.Timestamp("2026-03-01")
+print("consensus as of March 1:", round(consensus_asof(estimates, march_1), 3))
+# includes analyst C's Jan estimate, since C was still covering on March 1`,
+    trap: `Treating a vendor's "historical consensus" field as solved the moment it carries an as_of_date column. The date tells you WHEN each number was true, not WHO was still a legitimate contributor to the aggregate at that point -- a consensus reconstructed from today's covering-analyst list silently drops anyone who stopped covering in between, shrinking the historical denominator in a way that has nothing to do with real analyst behavior on that date.`,
+    followUp: `If an analyst INITIATED coverage after March 1 with an estimate dated to their initiation day, should a March 1 consensus reconstruction ever include them? (No -- the same roster discipline applies symmetrically: an analyst's estimate can only count toward a historical consensus from their own first as_of date onward, never before, even if the vendor's current panel makes it easy to accidentally include everyone currently covering the name regardless of when they started.)`,
+  },
 ];

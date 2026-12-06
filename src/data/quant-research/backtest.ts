@@ -4116,4 +4116,34 @@ print("gap the backtest doesn't model:    ", round(actual_direct_feed_price - ba
     trap: `Assuming this latency gap only matters for literal microstructure/HFT strategies. Even a slower signal still fills against whatever feed the live system actually uses, and a backtest's feed choice silently sets a ceiling on how good its fill-quality assumption can possibly be, regardless of how unhurried the strategy's own decision frequency is.`,
     followUp: `Is modeling a fixed SIP lag enough, or does the lag itself vary? (It varies -- SIP latency depends on venue, time of day, and message volume, so a fixed-lag model is a reasonable first-order correction but still understates the problem on the busiest, most volatile days, which is exactly when fill quality matters most.)`,
   },
+  {
+    id: "qr-backtest-20261206-diff-vs-shift-return-weight",
+    module: "backtest",
+    title: "weights.diff() answers \"how big was today's trade,\" not \"how much was I exposed to today's return\"",
+    difficulty: "core",
+    question: `A teammate is debugging why their vectorized long-short backtest shows wildly smaller returns than expected. Their P&L line is daily_pnl = weights.diff() * returns, summed across names. Diagnose what that line is actually computing, versus what it should be.`,
+    thinking: `weights.diff() is today's weight minus yesterday's -- the size of the TRADE made today, which is exactly the right quantity for computing turnover or transaction costs, not for computing how much of today's return you actually earned. The return earned on a position over a day is the SIZE OF THE POSITION HELD during that day times that day's return, and the position held during today, before any rebalance at today's close, is yesterday's weight carried forward: weights.shift(1). Using diff() instead means a day with no rebalance at all (diff = 0) reports zero P&L even if a large, unchanged position sat through a big price move -- the backtest systematically shows P&L only on days a trade happens to occur, which for most strategies that don't rebalance every single day makes total P&L look tiny and artificially choppy. It's the mirror image of the classic signal-lagging mistake (forgetting to shift a signal before trading it), except the bug lives in which array answers "how much was I exposed to this return," not in which array answers "could I have known this in advance" -- a subtly different failure mode even though both involve misusing a shift/diff pair.`,
+    answer: `weights.diff() is today's weight minus yesterday's -- the size of today's TRADE, the right input for turnover or transaction-cost calculations, not for daily P&L. P&L on a given day is the position you were HOLDING during that day (yesterday's weight, carried forward via weights.shift(1)) times that day's return. Using diff() instead means a day with no rebalance (diff = 0) reports zero P&L even if a large position sat through a big move, so the backtest systematically shows P&L only on days a trade happens to occur -- fix it with daily_pnl = weights.shift(1) * returns, reserving weights.diff().abs() separately for turnover and cost.`,
+    python: `import pandas as pd
+
+dates = pd.date_range("2026-01-01", periods=5, freq="B")
+weights = pd.Series([0.10, 0.10, 0.10, 0.25, 0.25], index=dates)  # one rebalance
+returns = pd.Series([0.01, 0.02, -0.01, 0.015, -0.02], index=dates)
+
+# WRONG: diff() is the size of the TRADE, not the exposure held that day --
+# three of these five days get zero P&L just because nothing was traded
+wrong_pnl = weights.diff() * returns
+print("wrong (diff-based) pnl:", wrong_pnl.round(4).tolist())
+
+# RIGHT: the position held DURING a day is yesterday's weight, carried
+# forward -- shift(1) answers "what was I exposed to going into today"
+right_pnl = weights.shift(1) * returns
+print("right (shift-based) pnl:", right_pnl.round(4).tolist())
+
+# diff() is still exactly the right tool, just for a different question:
+turnover = weights.diff().abs()
+print("turnover (correct use of diff):", turnover.round(4).tolist())`,
+    trap: `Noticing the backtest's returns look "too smooth" or "too small" and reaching for a bug in the cost model or the signal, instead of checking what array is actually being multiplied by returns in the P&L line itself -- a diff-based P&L line runs without error and produces a plausible-looking, just systematically wrong, number.`,
+    followUp: `On the one day a rebalance DOES happen (today's weight changes from 0.10 to 0.25), does weights.shift(1) * returns correctly capture that day's P&L, or is there still a timing question about the trade itself? (It correctly captures the overnight-held position's return, but it still implicitly assumes the rebalance itself is costless and happens at a single point -- the open question at that point is a transaction-cost and fill-price one, not a further timing bug in the exposure calculation itself.)`,
+  },
 ];
