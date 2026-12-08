@@ -4386,4 +4386,29 @@ print("ratio of p-values:", round(p_at_2 / p_at_4, 1))`,
     trap: `Treating the t-stat itself as an intuitive linear scale -- for instance assuming a t-stat of 3 is "50% more significant" than a t-stat of 2. The t-stat is linear in standard errors by construction, but the quantity you actually care about, how surprising the result would be under the null, is not linear in the t-stat at all.`,
     followUp: `Does this nonlinearity cut the same way at the OTHER end of the scale -- going from t=0.1 to t=0.5? (No, it's the opposite there -- near zero the tail probability is close to 1 regardless, so the same-sized step in t-stat barely moves the p-value at all; the nonlinearity is strongest out in the tail, which is exactly where most real significance decisions actually get made.)`,
   },
+  {
+    id: "qr-stats-20261208-effect-size-vs-statistical-significance",
+    module: "stats",
+    title: "A statistically significant IC can still be economically meaningless -- effect size and significance answer different questions",
+    difficulty: "warmup",
+    question: `You test a signal's daily IC on 15 years of data (roughly 3,750 trading days) and get an average IC of 0.008 with a t-stat of 2.1 -- technically significant at the 5% level. Is this a signal worth trading? What's the gap in that reasoning?`,
+    thinking: `A t-stat answers "how confident are we this isn't exactly zero," and that confidence grows with sample size almost independent of how big the effect actually is -- the standard error of a mean shrinks like 1/sqrt(n), so with enough observations even a genuinely tiny true effect eventually clears any significance bar you pick. 15 years of daily data is a lot of observations, more than enough to make an IC of 0.008 -- a genuinely tiny number, when a "good" single-factor IC is often quoted around 0.02-0.05 -- statistically distinguishable from zero. Statistical significance tells you the sign is probably real; it says nothing about whether the SIZE is big enough to survive transaction costs, overcome correlation with other signals already in the book, or be worth the operational complexity of trading it at all. The next question has to be about magnitude and economics, not another test of whether the number is exactly zero.`,
+    answer: `A t-stat of 2.1 says the sign of the IC is probably real, not that the IC is big enough to matter -- with ~3,750 observations, even a true IC as small as 0.008 clears conventional significance thresholds, because standard error shrinks with sample size almost independent of effect size. A "good" single-factor IC is typically quoted around 0.02-0.05; 0.008 is small enough that transaction costs or correlation with existing book signals could easily erase any edge. Significance and economic size are different questions -- check the expected Sharpe, costs, and capacity before deciding this is tradeable, not just the p-value.`,
+    python: `import numpy as np
+
+n_days = 3750
+ic_mean = 0.008
+ic_std = 0.25  # typical daily cross-sectional IC dispersion, for illustration
+
+t_stat = ic_mean / (ic_std / np.sqrt(n_days))
+print(round(t_stat, 2))  # ~1.96 -- borderline "significant" purely from large n
+
+# the same t-stat bar reached by a MUCH larger, more economically
+# serious IC needs far fewer observations to clear it
+ic_mean_big = 0.03
+n_needed = (1.96 * ic_std / ic_mean_big) ** 2
+print(round(n_needed))  # a fraction of the days needed for the tiny IC above`,
+    trap: `Treating "passed the significance test" as the finish line for signal evaluation. A larger dataset makes it progressively EASIER for a trivially small effect to look significant, which is backwards from the intuition that more data makes a result more trustworthy in every sense that matters.`,
+    followUp: `If a competitor's backtest reports the SAME IC of 0.008 but on only 2 years of data instead of 15, does that change how seriously you take it? (Yes -- with only ~500 observations the same 0.008 IC is far less likely to have cleared significance by chance alone, so a smaller sample clearing the bar with the same effect size is arguably a stronger result, not a weaker one.)`,
+  },
 ];

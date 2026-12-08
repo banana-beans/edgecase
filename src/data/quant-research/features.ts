@@ -4315,4 +4315,28 @@ print(panel)
     trap: `Assuming any feature already scaled to 0-1 (percentiles, z-scores, min-max) is automatically safe to average across time, since "they're all on the same scale." Same scale does not mean same measurement precision -- a percentile from a tiny peer set and one from a huge peer set look identical but carry very different amounts of real information.`,
     followUp: `Would the problem be worse or better if you rolling-averaged RAW ordinal rank (1, 2, 3...) instead of percentile rank across the same universe-size change? (Much worse -- raw rank's scale itself depends on universe size, so rank 400 means "median" in an 800-name universe but "top 20%" in a 2000-name universe; percentile rank at least fixes the scale, even though it can't fix the underlying granularity difference.)`,
   },
+  {
+    id: "qr-features-20261208-option-feature-moneyness-grid-interpolation",
+    module: "features",
+    title: "A put-call-ratio or IV-skew feature needs a fixed moneyness grid, because which strikes trade changes every day",
+    difficulty: "core",
+    question: `You want a daily "put-call volume ratio at 10% out-of-the-money" feature for each underlying. One day the available strikes are 5% apart, another day they're 2.5% apart, and the exact strike nearest 10% OTM shifts as the stock price moves. Why can't you just filter rows where strike equals a fixed dollar level, and what do you do instead?`,
+    thinking: `The feature is defined in MONEYNESS space -- strike divided by spot, a relative distance from the current price -- not in fixed dollar terms, so a fixed dollar strike level means something different every single day the stock price moves. The available strikes aren't a feature of your choice either; they're whatever the exchange lists that day, often an irregular grid that shifts as the stock's price range changes. Filtering for strike == spot * 1.10 almost never hits an actual listed strike exactly, so you need to interpolate: compute each day's moneyness for every listed strike, then interpolate onto your TARGET moneyness level of 1.10 from whatever real strikes sit closest on each side. Treat this as the same kind of reindex/interpolate problem as aligning mismatched timestamps across two series -- the axis is moneyness instead of time, but the tool is the same idea.`,
+    answer: `Moneyness (strike/spot) is a relative measure, so a fixed dollar strike level means something different every day the stock price moves, and the exchange's actual listed strikes are an irregular grid you don't control -- filtering for an exact dollar match almost never hits a real strike. Instead, compute each day's moneyness for every listed strike, then interpolate (e.g. np.interp) onto your target moneyness (1.10) from the nearest real strikes on either side -- the same reindex-and-interpolate pattern used to align two time series onto a common axis, just with moneyness as the axis instead of time.`,
+    python: `import numpy as np
+
+# one day's option chain: strikes change spacing as they move away from spot
+spot = 100.0
+strikes = np.array([95, 102.5, 107.5, 115])        # irregular, exchange-listed grid
+moneyness = strikes / spot                          # 0.95, 1.025, 1.075, 1.15
+put_call_ratio_by_strike = np.array([0.8, 1.1, 1.3, 1.6])
+
+target_moneyness = 1.10  # "10% out-of-the-money" calls
+
+# interpolate onto the TARGET moneyness from the real listed strikes around it
+# (np.interp requires the x-array sorted ascending, which moneyness already is)
+feature_value = np.interp(target_moneyness, moneyness, put_call_ratio_by_strike)
+print(round(feature_value, 3))  # a blended value between the 1.075 and 1.15 strikes`,
+    trap: `Rounding each day's strikes to the nearest 10% bucket and treating same-bucket strikes across different days as directly comparable. Because the available strikes shift daily, two days "in the same bucket" can be anchored to meaningfully different actual moneyness levels -- interpolation onto a fixed target preserves precision that bucketing throws away.`,
+  },
 ];

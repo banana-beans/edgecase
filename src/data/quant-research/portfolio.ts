@@ -4191,4 +4191,30 @@ print("optimal horizon (days):", best_T)
     trap: `Assuming a more sophisticated mean-variance optimizer with a built-in transaction-cost term has already solved this. Most portfolio-level cost terms are a flat or participation-rate-based penalty applied once to decide the target weight itself -- they don't model a multi-day execution trajectory, which is a genuinely separate optimization with its own time dimension, usually solved by the execution desk or a dedicated scheduling algorithm, not inside the portfolio optimizer's own objective.`,
     followUp: `If the signal driving the target weight decays quickly (a fast mean-reversion alpha, say with a 2-day half-life), does that change how much execution delay you can tolerate relative to a slow 6-month value signal reaching the same target weight? (Yes, and it cuts against patience -- a fast-decaying signal's edge erodes while you're still executing, so the timing-risk side of the tradeoff effectively gets a second, signal-decay-driven cost on top of ordinary price-timing risk, pushing the optimal execution horizon shorter even though the position itself might be no more illiquid than before.)`,
   },
+  {
+    id: "qr-portfolio-20261208-stop-loss-breaks-optimizer-weights",
+    module: "portfolio",
+    title: "A single name's stop-loss firing between rebalances leaves the book's weights no longer matching what the optimizer intended",
+    difficulty: "warmup",
+    question: `Your optimizer sets target weights at the weekly rebalance. Mid-week, one position hits its stop-loss and gets flattened to zero immediately, outside the normal rebalance process. A junior teammate proposes just redistributing that name's freed-up capital proportionally across the remaining positions right away. What's the problem with that?`,
+    thinking: `The optimizer's weights weren't arbitrary -- they came from a joint optimization over expected returns, a covariance matrix, and constraints like sector or beta neutrality, all solved together as one problem. Redistributing one name's capital proportionally across the rest preserves each remaining name's RELATIVE weight to each other, but it silently changes the book's aggregate risk exposures (total beta, sector tilts, factor loadings) in a way nobody re-checked, because proportional redistribution isn't the same optimization problem run again -- it's a simple scaling rule standing in for one. How much it matters also depends on the stopped-out name's size: flattening a 0.5% position barely moves anything, flattening an 8% position materially shifts the book's risk profile. The more correct response is either to hold the freed cash until the next scheduled rebalance, or to re-run the optimizer immediately with that name constrained to zero -- not to approximate a re-optimization with a shortcut that was never checked against the original constraints.`,
+    answer: `The optimizer's weights came from solving one joint problem over expected returns, covariance, and constraints like sector/beta neutrality together -- proportionally redistributing one name's freed capital preserves relative weights among the rest, but silently shifts the book's aggregate risk exposures (total beta, sector tilts) without re-checking any of those constraints. Either hold the freed cash until the next scheduled rebalance, or re-run the optimizer immediately with that name constrained to zero -- don't approximate a re-optimization with a scaling rule that was never checked against the original constraints.`,
+    python: `import numpy as np
+
+weights = np.array([0.15, 0.20, 0.10, 0.30, 0.25])  # includes the stopped-out name
+sector = np.array([0, 0, 1, 1, 2])                   # sector id per name
+stopped_out_idx = 3                                   # the 30% position just got flattened
+
+# the naive fix: redistribute proportionally among the survivors
+survivors = np.delete(weights, stopped_out_idx)
+naive_new_weights = survivors / survivors.sum()
+
+# check what it actually did to sector exposure -- nobody asked the optimizer
+orig_sector_exposure = {s: weights[sector == s].sum() for s in set(sector)}
+surv_sector = np.delete(sector, stopped_out_idx)
+new_sector_exposure = {s: naive_new_weights[surv_sector == s].sum() for s in set(surv_sector)}
+print("before:", orig_sector_exposure)
+print("after (naive):", new_sector_exposure)  # sector 1's weight share jumped, unchecked`,
+    trap: `Assuming "proportional" means "neutral" or "safe." Proportional redistribution is neutral only with respect to the RELATIVE weights among survivors -- it says nothing about whether the book's absolute sector, beta, or factor exposures are still inside the limits the optimizer was originally asked to respect.`,
+  },
 ];

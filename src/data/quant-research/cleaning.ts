@@ -4225,4 +4225,26 @@ print(merged[["ticker", "halt_end_cached", "halt_end_corrected", "needs_recomput
     trap: `Assuming a price-based outlier/bad-tick filter would eventually catch this kind of error because "bad data usually looks bad." A mislabeled halt window doesn't corrupt any individual print's price or size -- it corrupts which ticks a downstream feature includes or excludes, which is invisible to any check that only looks at price magnitude.`,
     followUp: `If you can't afford to re-run every historical feature every time the exchange issues a correction, how would you prioritize which stock-days to recompute first? (Rank by how much the correction actually changed the classification window relative to that name's trading activity in it -- minutes of reclassified time times that stock's typical volume or volatility in that window -- rather than recomputing uniformly or only when someone happens to notice a downstream number look off.)`,
   },
+  {
+    id: "qr-cleaning-20261208-cross-vendor-rounding-spurious-moves",
+    module: "cleaning",
+    title: "Two vendors rounding the same price to different decimal precision creates spurious sub-cent 'moves'",
+    difficulty: "warmup",
+    question: `You splice a stock's price history: vendor A's feed through 2023 reports prices to 4 decimal places, vendor B's feed from 2024 onward rounds to 2 decimal places. Right at the splice date, your daily-return outlier filter flags a "suspicious" tiny move that doesn't correspond to any real news. What's actually going on?`,
+    thinking: `Before suspecting a data error, check whether the "move" you're looking at could be an artifact of how each source displays the same number, not a different number at all. A price of 101.2350 rounded to 2 decimals becomes 101.24 (or 101.23, depending on the rounding mode) -- so even a stock that didn't trade at all across the splice point can show a few-basis-point "return" purely from the precision change, which is exactly the size an outlier filter tuned for fat-finger prints might flag as something real. The fix isn't to loosen the outlier threshold everywhere, which would let real bad prints through elsewhere in the series -- it's to round every source to the coarsest shared precision (2 decimals here) before splicing, so the two halves are actually comparable numbers, and to note the precision level as metadata you check whenever you stitch vendors together.`,
+    answer: `The two vendors report the same price at different decimal precision, so the splice point shows a tiny spurious "return" that's really just a rounding artifact, not a real price move -- a price of 101.2350 becomes 101.24 under vendor B's convention even if nothing traded. Round every source down to the coarsest shared precision (2 decimals here) before splicing the series, rather than loosening the outlier threshold, which would also let real fat-finger prints through elsewhere.`,
+    python: `import pandas as pd
+
+vendor_a = pd.Series([101.2350, 101.3012], index=["2023-12-29", "2023-12-30"])
+vendor_b = pd.Series([101.30, 101.28], index=["2024-01-02", "2024-01-03"])
+
+spliced = pd.concat([vendor_a, vendor_b])
+print(spliced.pct_change())  # a few-bp blip right at the splice, from rounding alone
+
+# fix: round every source to the coarsest shared precision BEFORE splicing
+vendor_a_matched = vendor_a.round(2)
+spliced_fixed = pd.concat([vendor_a_matched, vendor_b])
+print(spliced_fixed.pct_change())  # the spurious blip is gone`,
+    trap: `Widening the outlier filter's threshold until the splice-date blip stops triggering. That also raises the bar for catching a genuine fat-finger print anywhere else in the series -- the fix belongs at the precision-matching step, not the filter's sensitivity.`,
+  },
 ];

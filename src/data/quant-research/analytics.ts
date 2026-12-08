@@ -4177,4 +4177,35 @@ print("worst day A:", round(strat_a.min(), 4), " worst day B:", round(strat_b.mi
     trap: `Ranking or sizing strategies purely by Sharpe ratio when comparing one with a symmetric-looking track record against one with structurally negative skew (option-selling, some carry trades, short-vol). The two can show identical Sharpe for years right up until the negatively-skewed one's tail event finally shows up, which Sharpe gave zero advance warning of.`,
     followUp: `Would the Sortino ratio (using only downside deviation in the denominator) have flagged Strategy B as worse even over the same three years the Sharpe ratios matched? (Likely yes, directionally -- Sortino only penalizes below-target volatility, so a strategy whose variance comes disproportionately from the downside gets a worse downside-deviation number even if its overall standard deviation matches a symmetric strategy's, though with only 3 years of data the occasional-large-loss tail may still be too thin to have fired even once, which is itself the deeper point: short-sample risk statistics can look fine purely because the bad outcome hasn't happened yet, not because it's not there.)`,
   },
+  {
+    id: "qr-analytics-20261208-probabilistic-sharpe-ratio",
+    module: "analytics",
+    title: "The Probabilistic Sharpe Ratio: is an observed Sharpe actually above a threshold, given skew, kurtosis, and sample length?",
+    difficulty: "hard",
+    question: `A strategy shows a backtested Sharpe ratio of 1.3 over 3 years of daily data, and the fund's bar for allocating capital is a "true" Sharpe above 1.0. The return series is notably negatively skewed (occasional sharp drawdowns, many small grinding gains) with fat tails. Is 1.3 safely above the 1.0 bar, and what would you actually compute to answer that?`,
+    thinking: `Treat the observed Sharpe as a noisy ESTIMATE of an unknown true Sharpe, not the true value itself, and ask how much uncertainty surrounds it given the sample you actually have. The standard formula for a Sharpe ratio's standard error assumes normally distributed returns, but negative skew and excess kurtosis both widen that standard error beyond what the normal-theory formula says -- a return series with occasional sharp drawdowns has a heavier, more uncertain left tail than a symmetric series with the same mean and variance, so the same observed Sharpe is less trustworthy than it looks under the naive formula. The Probabilistic Sharpe Ratio (PSR) directly answers "what's the probability the TRUE Sharpe exceeds some benchmark, given the observed Sharpe, sample length, skew, and kurtosis" -- a one-number answer to exactly the allocation question being asked, instead of eyeballing whether 1.3 "feels" comfortably above 1.0.`,
+    answer: `Not necessarily -- the Sharpe ratio's standard error depends on the return distribution's skew and kurtosis, not just its mean and variance, and negative skew with fat tails widens that standard error beyond the normal-theory formula's estimate, making the observed 1.3 less reliable than it looks. Compute the Probabilistic Sharpe Ratio (PSR): the probability the TRUE Sharpe exceeds the 1.0 benchmark, given the observed Sharpe, sample length, skew, and kurtosis (Bailey and Lopez de Prado's formula, using a skew/kurtosis-adjusted standard error inside a normal CDF). A low PSR despite a Sharpe above the bar means the 3-year sample isn't long enough, or the tail risk too severe, to trust 1.3 over 1.0 yet.`,
+    python: `import numpy as np
+from scipy.stats import skew, kurtosis, norm
+
+rng = np.random.default_rng(0)
+returns = rng.normal(0.0005, 0.01, 756)  # stand-in daily returns, 3 years
+returns[::40] -= 0.03  # inject occasional sharp drawdowns -> negative skew, fat tails
+
+sr_daily = returns.mean() / returns.std(ddof=1)
+sharpe_ann = sr_daily * np.sqrt(252)
+sr_benchmark = 1.0 / np.sqrt(252)  # convert the annual 1.0 bar to daily units to match sr_daily
+sk = skew(returns)
+kt = kurtosis(returns, fisher=False)  # fisher=False -> raw kurtosis (normal = 3)
+n = len(returns)
+
+# skew/kurtosis-adjusted standard error of the Sharpe estimate
+se_sr = np.sqrt((1 - sk * sr_daily + (kt - 1) / 4 * sr_daily**2) / (n - 1))
+
+psr = norm.cdf((sr_daily - sr_benchmark) / se_sr)
+print("annualized Sharpe:", round(sharpe_ann, 2))
+print("PSR vs 1.0 benchmark:", round(psr, 3))`,
+    trap: `Comparing the observed Sharpe directly to the benchmark number (1.3 > 1.0, looks fine) without accounting for estimation uncertainty at all. A short sample with fat left tails can show an observed Sharpe comfortably above a bar it has a real chance of actually being below -- a PSR well under, say, 0.95 is the signal that the comparison isn't safe yet, no matter how clean the raw Sharpe gap looks.`,
+    followUp: `If you've also backtested 50 variants of this strategy before landing on the best one, does PSR alone still answer the right question? (No -- PSR still only asks about ONE strategy's true Sharpe against a fixed benchmark; reporting the best of 50 variants' PSR ignores the selection bias from picking the winner out of 50 tries, which is exactly what the Deflated Sharpe Ratio extends PSR to handle.)`,
+  },
 ];

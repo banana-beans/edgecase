@@ -4146,4 +4146,38 @@ print("turnover (correct use of diff):", turnover.round(4).tolist())`,
     trap: `Noticing the backtest's returns look "too smooth" or "too small" and reaching for a bug in the cost model or the signal, instead of checking what array is actually being multiplied by returns in the P&L line itself -- a diff-based P&L line runs without error and produces a plausible-looking, just systematically wrong, number.`,
     followUp: `On the one day a rebalance DOES happen (today's weight changes from 0.10 to 0.25), does weights.shift(1) * returns correctly capture that day's P&L, or is there still a timing question about the trade itself? (It correctly captures the overnight-held position's return, but it still implicitly assumes the rebalance itself is costless and happens at a single point -- the open question at that point is a transaction-cost and fill-price one, not a further timing bug in the exposure calculation itself.)`,
   },
+  {
+    id: "qr-backtest-20261208-vectorize-trailing-stop",
+    module: "backtest",
+    title: "Vectorizing a trailing-stop exit rule without writing a day-by-day python loop",
+    difficulty: "hard",
+    question: `A strategy's exit rule is a trailing stop: once in a position, exit the first day the price closes more than 10% below the position's RUNNING MAX price since entry. This looks naturally path-dependent and sequential, so most people reach for a day-by-day python for loop over each name's price history. How do you vectorize it with pandas/numpy instead, and why does it matter for a backtest covering thousands of names?`,
+    thinking: `The rule only looks path-dependent because of how it's phrased -- "exit the first day price drops 10% below the running max since entry" decomposes into pieces that ARE vectorizable: a running maximum (cummax from entry forward) and a boolean comparison against it, which gives a signal for every day the stop CONDITION is true, not just the first day it fires. The genuinely sequential part is reducing "every day the condition is true" down to "the first such day, then nothing after that matters" -- and that reduction has a vectorized form too: compute the boolean breach series, then take its own cumulative max to find the first True and treat every day from there on as already exited. A python-level loop over thousands of names times years of daily bars is easily 100x-1000x slower than the equivalent vectorized operations, which matters directly for how many strategy variants you can test in a day during research, not just for production runtime.`,
+    answer: `Split the rule into a vectorizable running-max (cummax from entry forward) and a vectorizable boolean comparison (price < 0.9 * running_max) that flags EVERY day the stop condition holds -- then take that boolean series' own cumulative max to find the first flagged day and treat every day after it as already exited. Both pieces are array operations with no python-level loop; a true day-by-day loop over thousands of names and years of bars is 100x-1000x slower, which directly limits how many strategy variants you can test per day in research, not just production latency.`,
+    python: `import pandas as pd
+
+prices = pd.Series([100, 105, 108, 112, 100, 98, 95, 101, 103],
+                    index=pd.bdate_range("2026-01-01", periods=9))
+stop_pct = 0.10
+
+# running max price since entry -- vectorized, no loop
+running_max = prices.cummax()
+
+# every day the trailing-stop CONDITION holds, not just the first
+breach = prices < running_max * (1 - stop_pct)
+
+# the first breach day, found without a loop: "has it ever been True
+# up to here" via cummax on the boolean itself
+ever_breached = breach.cummax()
+first_exit_day = breach[breach].index.min() if breach.any() else None
+
+# once exited, every later day is "out" regardless of price action after
+in_position = ~ever_breached.shift(fill_value=False)
+
+print(breach.tolist())
+print(first_exit_day)
+print(in_position.tolist())`,
+    trap: `Computing the running max over the ENTIRE price history instead of resetting it at each new entry. cummax() with no reset silently carries a pre-entry high-water mark into the position, making the trailing stop fire based on a price level the position never actually experienced -- the running max has to start fresh at each entry, which needs a groupby on a per-trade id, not one global cummax call.`,
+    followUp: `What changes if the stop is a percentage trailing stop on a LONG/SHORT book, where a short position's "adverse" direction is a running MINIMUM instead of a maximum? (The mechanics mirror exactly -- cummin instead of cummax, and the breach condition flips to price > running_min * (1 + stop_pct) -- but a shared helper function needs a sign/direction parameter rather than being hardcoded to the long case, or it silently computes the wrong running extremum for every short position.)`,
+  },
 ];

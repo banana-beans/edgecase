@@ -4242,4 +4242,31 @@ print(df["founded_fixed"].dt.year.tolist())`,
     trap: `Wrapping the parse in a try/except and falling back to errors="coerce". That turns the out-of-range row into NaT, which looks like ordinary missing data -- it hides that the date was perfectly valid and representable, just not at the default nanosecond resolution.`,
     followUp: `What about the other direction -- a bond maturing in the year 2300? (Same overflow, opposite edge -- the nanosecond range ends 2262-04-11, so a 2300 maturity date needs the identical coarser-resolution fix, or storing it as a plain Python date/object column if you never need vectorized datetime arithmetic on it.)`,
   },
+  {
+    id: "qr-data-20261208-per-source-na-values-before-concat",
+    module: "data",
+    title: "Per-vendor na_values mapping in read_csv before concatenating, not a blanket fillna after",
+    difficulty: "hard",
+    question: `You're assembling a daily close-price panel from three vendor files. Vendor A marks missing data with an empty string, vendor B uses the numeric sentinel -999, and vendor C writes the literal text "NULL". You read all three with plain pd.read_csv, concat them, then run df.isna().sum() and most of the "missing" values don't show up as NaN at all. What went wrong, and how do you fix it?`,
+    thinking: `Before touching read_csv, ask what "missing" actually looks like in each source file, because pandas' default NaN detection only catches a fixed list of strings and blank fields -- nothing more. Vendor B's -999 is a perfectly valid-looking float to pandas, so it loads as a real number and will corrupt any mean, rolling window, or z-score that touches it, often more dangerously than a visible NaN would because nothing errors. Vendor C's "NULL" string may or may not get caught depending on the default na_values list. The fix has to happen per-source, at read time, before concatenation -- pass each vendor its own na_values list in read_csv so every file arrives already correctly NaN'd. Cleaning after concatenation is too late: once the frames are stacked you've lost which row came from which vendor, so you can no longer tell whether a NaN-shaped value is vendor B's -999 or vendor C's NULL without re-deriving provenance you already had for free at read time.`,
+    answer: `pandas' default read_csv only recognizes a fixed list of missing-value strings -- it has no way to know vendor B's numeric sentinel -999 means "missing," so it loads as a real float and silently pollutes any mean or rolling calculation that touches it. Fix it per-source at read time: pass each vendor's own na_values list (e.g. na_values=["-999"] for B, na_values=["NULL"] for C) in its own read_csv call, before concatenating. Cleaning after concat is too late -- you've already lost which row came from which vendor, so you can't tell a real NaN from a disguised sentinel.`,
+    python: `import pandas as pd
+
+# each vendor has its own missing-data convention -- none of these
+# are in pandas' default na_values list except the blank string
+vendor_a = pd.read_csv("vendor_a.csv")                        # blank -> NaN by default already
+vendor_b = pd.read_csv("vendor_b.csv", na_values=["-999"])    # numeric sentinel
+vendor_c = pd.read_csv("vendor_c.csv", na_values=["NULL"])    # literal text sentinel
+
+for name, df in [("A", vendor_a), ("B", vendor_b), ("C", vendor_c)]:
+    df["source"] = name  # keep provenance in case a sentinel needs re-checking later
+
+panel = pd.concat([vendor_a, vendor_b, vendor_c], ignore_index=True)
+
+# sanity check: -999 should be completely gone, not just "rare"
+assert not (panel["close"] == -999).any()
+print(panel.isna().sum())`,
+    trap: `Running df.replace(-999, pd.NA) on the already-concatenated panel. It looks like it fixes the same problem, but if -999 happens to be a real (if implausible) price somewhere, or a fourth vendor later uses -999 as a legitimate code for something unrelated, a blanket global replace has no idea which rows it should actually touch -- per-source handling at read time does.`,
+    followUp: `What if two vendors use the SAME sentinel value but it means different things (vendor D also uses -999, but only for "not yet reported" rather than "bad tick")? (Then a single shared na_values value isn't safe either -- you'd need a vendor-specific flag column alongside the sentinel to disambiguate before converting anything to NaN.)`,
+  },
 ];

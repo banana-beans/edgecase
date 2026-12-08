@@ -4028,4 +4028,31 @@ print(friday_only_readable["date"].tolist())`,
     trap: `Porting a day-of-week filter from a spreadsheet model or another language without checking its convention first. The same integer means a different day in Excel's WEEKDAY(), pandas' dayofweek, and plenty of other libraries' own weekday functions, so a straight copy-paste of a numeric comparison silently rebalances on the wrong day with no error anywhere.`,
     followUp: `Does .dt.dayofweek know anything about whether that date was actually a trading day? (No -- it's a pure calendar calculation; Friday 2026-12-25 is dayofweek 4 just like any other Friday, even though it's a market holiday, so a day-of-week filter still needs to be combined with a real exchange calendar before it's used to pick rebalance dates.)`,
   },
+  {
+    id: "qr-calendars-20261208-event-study-window-non-trading-day",
+    module: "calendars",
+    title: "Building a fixed trading-day event-study window when the event date itself isn't a trading day",
+    difficulty: "core",
+    question: `You want to build a (-5, +5 trading-day) window of returns around each company's earnings announcement date, to measure the average price reaction. Several announcement dates in your data are Saturdays (the company issued a press release over the weekend) or fall on an exchange holiday. A teammate's code uses date + pd.Timedelta(days=-5) and date + pd.Timedelta(days=5). What's wrong with that, and how should the window actually be built?`,
+    thinking: `A trading-day window has to be defined relative to the trading calendar, not the calendar clock -- "5 trading days before" and "5 calendar days before" are different numbers the moment a weekend or holiday sits inside that stretch, and they diverge even further when the anchor date itself isn't a trading day at all. Timedelta(days=-5) just subtracts five 24-hour periods, so it can land the window's start on a day with no price row, or capture fewer than five actual trading sessions if a holiday falls inside the stretch. The right approach is to work in INDEX POSITIONS on the trading calendar: first snap the (possibly non-trading) event date onto the nearest trading day using the convention that matches how the news actually reached the market -- the next trading day, for weekend or after-hours news, since that's the first day price could react -- then take a fixed number of positions before and after that index location, not a fixed number of calendar days.`,
+    answer: `Timedelta(days=-5)/+5 counts raw calendar days, so weekends and holidays inside the window shrink the number of ACTUAL trading sessions captured, and if the event date itself isn't a trading day there's no row to anchor on in the first place. Instead, snap the event date to the next trading day (the first session the market could react on), find that day's integer position in the trading-day index, and slice +/-5 POSITIONS from there -- e.g. with searchsorted against the trading calendar, then iloc slicing a fixed number of rows around it.`,
+    python: `import pandas as pd
+
+trading_days = pd.bdate_range("2026-01-01", "2026-12-31")  # stand-in for a real exchange calendar
+event_date = pd.Timestamp("2026-03-14")  # a Saturday -- not in trading_days
+
+# snap to the next trading day: the first session the market could react on
+anchor_pos = trading_days.searchsorted(event_date, side="left")
+anchor_day = trading_days[anchor_pos]
+
+# fixed-width window by INDEX POSITION, not by calendar Timedelta
+window_start = max(anchor_pos - 5, 0)
+window_end = min(anchor_pos + 5, len(trading_days) - 1)
+window = trading_days[window_start : window_end + 1]
+
+print(anchor_day.date())  # the Monday after the Saturday release
+print(len(window))        # exactly 11 trading sessions, not fewer from a holiday`,
+    trap: `Using date_range(start, end, freq="B") to build the window. "B" (business day) only skips Saturday/Sunday -- it has no concept of exchange holidays, so a window spanning, say, Thanksgiving will silently include a day the market was closed, reported as a trading day with no price change rather than correctly excluded.`,
+    followUp: `What if the earnings release timestamp says 4:05pm on a trading day, after the close? (Then even though the calendar date IS a trading session, the market couldn't react until the next session -- so the snap-forward rule has to key off the full timestamp and the session's close time, not just the calendar date.)`,
+  },
 ];
