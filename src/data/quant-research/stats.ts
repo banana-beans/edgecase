@@ -4411,4 +4411,38 @@ print(round(n_needed))  # a fraction of the days needed for the tiny IC above`,
     trap: `Treating "passed the significance test" as the finish line for signal evaluation. A larger dataset makes it progressively EASIER for a trivially small effect to look significant, which is backwards from the intuition that more data makes a result more trustworthy in every sense that matters.`,
     followUp: `If a competitor's backtest reports the SAME IC of 0.008 but on only 2 years of data instead of 15, does that change how seriously you take it? (Yes -- with only ~500 observations the same 0.008 IC is far less likely to have cleared significance by chance alone, so a smaller sample clearing the bar with the same effect size is arguably a stronger result, not a weaker one.)`,
   },
+  {
+    id: "qr-stats-20261209-simpsons-paradox-ic-by-sector",
+    module: "stats",
+    title: "Simpson's paradox in signal evaluation: a signal's pooled IC is positive, but negative within every single sector",
+    difficulty: "hard",
+    question: `You compute a signal's rank IC (the Spearman correlation between the signal and next-day return) pooled across your whole universe on a given day and get a healthy positive number. Breaking that same day's data out by sector, the IC is NEGATIVE within every single sector. How can both of those be true at once, and which number should actually drive whether you trade the signal?`,
+    thinking: `This is Simpson's paradox: an association visible in pooled data can reverse once you condition on a confounding grouping variable -- here, sector. It happens when the signal is correlated with WHICH sector a stock belongs to, and sector itself is correlated with that day's return (one sector just had an unusually strong or weak day), even though within each sector the signal's own relationship to return runs the other way. The pooled correlation then partly measures "which sector is this stock in," not what the signal says about return, because the signal is accidentally doing double duty as a sector bet. The number to trust is almost always the within-sector relationship, because a sector-neutral book -- which most long-short books effectively are -- would experience exactly that within-sector relationship when trading the signal, not the pooled illusion.`,
+    answer: `Simpson's paradox: the signal happens to correlate with sector membership, and sector correlates with that day's return, so the pooled IC is partly just measuring an accidental sector bet, not the signal's real within-sector relationship. If your book is sector-neutral (most are), what you'd actually experience trading this signal is the within-sector IC -- negative here -- not the pooled number. Compute and trust the sector-neutralized IC (average each sector's own IC, or IC on sector-demeaned signal and return) over the pooled figure whenever sector exposure isn't itself a deliberate bet.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(1)
+n = 200
+
+# two sectors where the signal is NEGATIVELY related to return WITHIN each
+# sector, but sector itself drives most of the pooled return spread
+tech = pd.DataFrame({"signal": rng.normal(1.0, 0.3, n), "sector": "tech"})
+tech["ret"] = -0.5 * tech["signal"] + 0.05 + rng.normal(scale=0.1, size=n)  # tech's good day
+
+energy = pd.DataFrame({"signal": rng.normal(-1.0, 0.3, n), "sector": "energy"})
+energy["ret"] = -0.5 * energy["signal"] - 0.05 + rng.normal(scale=0.1, size=n)  # energy's bad day
+
+df = pd.concat([tech, energy], ignore_index=True)
+
+pooled_ic = df["signal"].corr(df["ret"], method="spearman")
+within_sector_ic = df.groupby("sector").apply(
+    lambda g: g["signal"].corr(g["ret"], method="spearman")
+)
+
+print("pooled IC:        ", round(pooled_ic, 3))                  # positive -- an illusion
+print("within-sector IC: ", within_sector_ic.round(3).to_dict())  # negative in both`,
+    trap: `Checking IC only at the pooled, whole-universe level because it's the simplest number to compute, and treating a positive pooled result as confirmation the signal works. Any signal correlated with a persistent grouping (sector, country, market-cap bucket) needs its IC checked within that grouping before the pooled headline number is trusted at all.`,
+    followUp: `Would demeaning the signal by sector before computing one pooled IC give the same answer as averaging each sector's own IC? (Close, but not identical -- demeaning removes sector-level differences from the signal before correlating in one pass, while averaging per-sector ICs computes each sector's relationship separately and combines after; the two coincide when sectors are similar in size and dispersion, and can diverge when they aren't.)`,
+  },
 ];

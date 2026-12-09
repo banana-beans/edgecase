@@ -4055,4 +4055,28 @@ print(len(window))        # exactly 11 trading sessions, not fewer from a holida
     trap: `Using date_range(start, end, freq="B") to build the window. "B" (business day) only skips Saturday/Sunday -- it has no concept of exchange holidays, so a window spanning, say, Thanksgiving will silently include a day the market was closed, reported as a trading day with no price change rather than correctly excluded.`,
     followUp: `What if the earnings release timestamp says 4:05pm on a trading day, after the close? (Then even though the calendar date IS a trading session, the market couldn't react until the next session -- so the snap-forward rule has to key off the full timestamp and the session's close time, not just the calendar date.)`,
   },
+  {
+    id: "qr-calendars-20261209-naive-now-vs-exchange-local-now",
+    module: "calendars",
+    title: "pd.Timestamp.now() is naive local machine time -- not UTC, and not any exchange's local time",
+    difficulty: "warmup",
+    question: `Your intraday feature pipeline calls pd.Timestamp.now() to compute "how many minutes into today's trading session are we," comparing it directly against a 9:30am session-open time. It works fine in testing on your laptop, then comes out wrong by several hours once deployed to a production server. What's the bug?`,
+    thinking: `pd.Timestamp.now() (same as python's datetime.now()) returns a NAIVE timestamp -- no timezone attached at all -- in whatever local time the machine or process happens to be configured to. It is not UTC by default, and it is definitely not automatically the timezone of whichever exchange's session you're computing against. Comparing that naive "now" straight against a session's 9:30am open only works when the machine's own local timezone happens to match the exchange's, which is pure coincidence, not a guarantee -- move the job to a server in another region, or compute the same feature for a different exchange, and the comparison silently breaks with no error raised anywhere. The fix is to always grab an explicit, timezone-AWARE UTC now, then tz_convert to the specific venue's local time before comparing it to that venue's session boundaries.`,
+    answer: `pd.Timestamp.now() returns a naive local timestamp in whatever timezone the machine or process happens to be set to -- not UTC, and not automatically any exchange's local time. Comparing it directly to a session's open/close times only works by coincidence, when the server's own timezone matches that venue's. Always grab an explicit UTC now (pd.Timestamp.now(tz="UTC")) and tz_convert it to the venue you actually care about before comparing to session boundaries.`,
+    python: `import pandas as pd
+
+# WRONG: naive "now" -- whatever timezone the machine/process happens to be in
+naive_now = pd.Timestamp.now()
+print(naive_now.tzinfo)  # None -- not UTC, not any exchange's time, just "local"
+
+# RIGHT: explicit UTC now, then convert to the venue you actually care about
+utc_now = pd.Timestamp.now(tz="UTC")
+nyse_now = utc_now.tz_convert("America/New_York")
+
+session_open = nyse_now.normalize() + pd.Timedelta(hours=9, minutes=30)
+minutes_into_session = (nyse_now - session_open).total_seconds() / 60
+print(round(minutes_into_session, 1))`,
+    trap: `Patching this by hardcoding a fixed offset for "the exchange's timezone" (e.g., always subtract 5 hours for NYSE). That's only correct outside DST transitions -- tz_convert against a real IANA timezone name handles the DST switch automatically twice a year; a fixed numeric offset does not.`,
+    followUp: `Does running the same pipeline across containers in different cloud regions make this worse? (Yes -- naive now() can then differ by container too, so the bug stops being even consistently wrong; it becomes non-deterministic across runs of "the same" job, which is exactly the kind of thing that's miserable to debug after the fact.)`,
+  },
 ];

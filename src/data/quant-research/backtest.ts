@@ -4180,4 +4180,31 @@ print(in_position.tolist())`,
     trap: `Computing the running max over the ENTIRE price history instead of resetting it at each new entry. cummax() with no reset silently carries a pre-entry high-water mark into the position, making the trailing stop fire based on a price level the position never actually experienced -- the running max has to start fresh at each entry, which needs a groupby on a per-trade id, not one global cummax call.`,
     followUp: `What changes if the stop is a percentage trailing stop on a LONG/SHORT book, where a short position's "adverse" direction is a running MINIMUM instead of a maximum? (The mechanics mirror exactly -- cummin instead of cummax, and the breach condition flips to price > running_min * (1 + stop_pct) -- but a shared helper function needs a sign/direction parameter rather than being hardcoded to the long case, or it silently computes the wrong running extremum for every short position.)`,
   },
+  {
+    id: "qr-backtest-20261209-futures-contract-multiplier",
+    module: "backtest",
+    title: "Computing futures P&L as position_size times the raw price change -- forgetting the contract multiplier",
+    difficulty: "warmup",
+    question: `Your backtest holds a position of 10 E-mini S&P 500 futures contracts and computes daily P&L as position_size * price_change, where price_change is the day's change in the quoted futures price, in index points. The resulting P&L numbers come out far too small relative to the real notional exposure you know the position represents. What's missing?`,
+    thinking: `A futures price quote (index points, for an equity index future) isn't itself a dollar figure -- the exchange defines a contract multiplier that converts one point of price movement into the actual dollar P&L per contract, and that multiplier varies enormously by contract: the E-mini S&P 500 is $50 per point, while other futures use completely different multipliers baked into their own contract specs. Multiplying contracts by the raw point change silently assumes a multiplier of 1, understating P&L by exactly the real multiplier's factor -- a quiet, consistent scaling error rather than a random one, which is why it shows up as "returns look too small" rather than as an obvious crash. The fix is simple once spotted: multiply by the instrument's real dollar multiplier, sourced per contract, never assumed or copied from a different one.`,
+    answer: `The futures price quote is in index points, not dollars -- turning a point change into real P&L needs the contract's dollar multiplier (e.g., $50 per point for the E-mini S&P 500), which the backtest is implicitly treating as 1. P&L should be position_size * price_change * contract_multiplier, with the multiplier sourced per instrument; it varies enormously across futures contracts and should never be assumed or hardcoded globally.`,
+    python: `import pandas as pd
+
+prices = pd.Series([4500.00, 4512.25, 4498.50, 4505.75])
+price_change = prices.diff()
+
+position_contracts = 10
+CONTRACT_MULTIPLIER = 50  # dollars per index point, for THIS contract (E-mini S&P 500)
+
+# WRONG: treats a 1-point move as $1 of P&L per contract
+wrong_pnl = position_contracts * price_change
+print("wrong pnl:", wrong_pnl.round(2).tolist())
+
+# RIGHT: scale by the contract's actual dollar multiplier
+right_pnl = position_contracts * price_change * CONTRACT_MULTIPLIER
+print("right pnl:", right_pnl.round(2).tolist())
+# e.g. a 12.25-point move x 10 contracts x $50/point = $6,125 of real P&L,
+# not $122.50`,
+    trap: `Hardcoding one multiplier (say, $50) as a single global constant reused for every futures instrument in a multi-contract backtest. Multipliers differ by contract -- applying the E-mini's $50 to a completely different future silently misprices every trade in that instrument by whatever factor its real multiplier differs by.`,
+  },
 ];

@@ -4247,4 +4247,29 @@ spliced_fixed = pd.concat([vendor_a_matched, vendor_b])
 print(spliced_fixed.pct_change())  # the spurious blip is gone`,
     trap: `Widening the outlier filter's threshold until the splice-date blip stops triggering. That also raises the bar for catching a genuine fat-finger print anywhere else in the series -- the fix belongs at the precision-matching step, not the filter's sensitivity.`,
   },
+  {
+    id: "qr-cleaning-20261209-etf-premium-discount-vs-bad-tick",
+    module: "cleaning",
+    title: "An ETF trading at a persistent premium or discount to NAV isn't a bad tick -- and correcting it toward NAV is often wrong",
+    difficulty: "hard",
+    question: `You're cleaning a feed of ETF prices. A thinly-traded fixed-income ETF's market price sits persistently 1-2% away from the fund's published NAV (net asset value: the per-share value of the fund's underlying holdings) for days at a stretch. Your outlier filter, built for equities, flags these prints as "contaminated" and proposes correcting them toward NAV. Is that the right fix?`,
+    thinking: `An ETF has two genuinely different prices: NAV, the computed value of the underlying basket, and market price, whatever the ETF's own shares trade at on-exchange, driven by supply and demand for the wrapper itself. An arbitrage mechanism -- authorized participants creating or redeeming ETF shares against the underlying basket -- normally keeps the two close, but it isn't instantaneous or costless, and it breaks down exactly where this shows up: an illiquid or hard-to-price underlying basket (common for fixed income), thin ETF trading, or stressed markets where the create/redeem mechanism itself gets slower or more expensive. A persistent premium or discount is frequently genuine, informative market information -- sometimes the live market price is a BETTER real-time read on the underlying's true value than a NAV built from stale bond-pricing-service marks, not noise to be erased. Treating NAV as ground truth and overwriting market price toward it can destroy exactly the information a researcher would want to study.`,
+    answer: `Not necessarily -- NAV and market price are two different numbers that the creation/redemption arbitrage mechanism only keeps CLOSE, not identical, and that mechanism is slowest and least precise exactly where this shows up: illiquid, hard-to-price underlying baskets, common in fixed-income ETFs. A persistent premium or discount is often real information -- sometimes the market price is leading a stale NAV, not following it. Flag and investigate the divergence, track it as its own feature, but don't silently overwrite the market price toward NAV as if NAV were automatically the correct number.`,
+    python: `import pandas as pd
+
+nav = pd.Series([100.0, 100.1, 100.0, 99.9, 100.0])
+market_price = pd.Series([98.3, 98.6, 98.2, 98.0, 98.4])  # persistent discount
+
+premium_pct = (market_price - nav) / nav * 100
+print(premium_pct.round(2).tolist())
+# roughly -1.7% to -1.9% every single day -- not a one-off print to "fix"
+
+# an equity-style outlier filter would flag market_price as contaminated
+# relative to nav -- the right response is to track the gap as its OWN
+# feature, not to overwrite one series toward the other
+rolling_premium = premium_pct.rolling(3).mean()
+print(rolling_premium.round(2).tolist())`,
+    trap: `Treating NAV as "ground truth" just because it's labeled NAV. For many fixed-income and international ETFs, NAV itself is built from stale or model-based marks on the underlying basket, and the continuously-traded market price can be the fresher, more accurate number -- "correcting toward NAV" can mean throwing away the more current one.`,
+    followUp: `Does a sudden, single-day spike in premium/discount deserve the same hands-off treatment as a persistent multi-day one? (Not necessarily -- a one-day spike is more likely a genuine bad tick or a late NAV calculation; it's the PERSISTENT, multi-day divergence that's the signature of a real structural wrapper/NAV gap worth keeping, not deleting.)`,
+  },
 ];

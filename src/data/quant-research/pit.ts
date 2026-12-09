@@ -4362,4 +4362,32 @@ print("consensus as of March 1:", round(consensus_asof(estimates, march_1), 3))
     trap: `Assuming the chronologically-first or "more official-sounding" date field is always the safe PIT choice. The first date in a vendor schema is often the LEAST public one, precisely because internal process always precedes disclosure -- the instinct to pick "the earliest date, to be safe" backfires here.`,
     followUp: `What if publication_date is missing for older historical rows, only rating_date is populated? (Then you need a reporting-lag estimate from recent dually-populated rows as a proxy lag to apply to the older rating_date-only rows, rather than silently falling back to rating_date and reintroducing the leak for exactly the rows where it's hardest to notice.)`,
   },
+  {
+    id: "qr-pit-20261209-hardcoded-risk-free-rate-constant",
+    module: "pit",
+    title: "A module-level 'current risk-free rate' constant is a silent point-in-time bug the moment you backtest",
+    difficulty: "warmup",
+    question: `A teammate's feature module has a line near the top: RISK_FREE_RATE = 0.045  # current 3-month T-bill rate -- used inside a Sharpe-like calculation computed for every date in a 10-year backtest. What's wrong with this, and how should the rate actually be sourced?`,
+    thinking: `"Current" is itself a point-in-time concept -- it means "as of right now," which for a 10-year backtest means a DIFFERENT real number on every single historical date, not one value copied in once and reused everywhere the code runs. A hardcoded constant captures whatever the rate happened to be on the day someone wrote that line and silently applies that single snapshot across the entire history, including stretches (2008, 2020-2021) when the real rate was nowhere close to 4.5%. This is the exact same category of mistake as any other lookahead or point-in-time bug -- treating a time-varying quantity as fixed -- just dressed up as an innocuous module-level constant instead of an obvious bad join. The fix is to source the rate from a dated series and look it up per date, the same discipline you'd apply to any other time-varying input.`,
+    answer: `RISK_FREE_RATE is treated as one fixed number, but "current" rate is itself a point-in-time quantity that's constantly changing -- hardcoding it bakes in whatever the rate happened to be on the day the constant was written, and silently applies that single stale value across the whole historical backtest, including periods (2008, 2020-2021) when the real rate was very different. Source it from a dated risk-free-rate series and look up the value for each date, exactly as you would any other time-varying input.`,
+    python: `import pandas as pd
+
+# WRONG: one snapshot value reused for every historical date
+RISK_FREE_RATE = 0.045  # today's rate -- silently wrong for 2008, 2020, etc.
+
+# RIGHT: a dated series, looked up per date
+rf_history = pd.Series(
+    [0.001, 0.0005, 0.08, 0.045],
+    index=pd.to_datetime(["2008-10-01", "2020-06-01", "2023-06-01", "2026-12-01"]),
+).sort_index()
+
+def risk_free_rate_asof(date: pd.Timestamp) -> float:
+    # as-of lookup: the most recently published rate on or before this date
+    return rf_history.asof(date)
+
+for d in ["2008-11-01", "2020-07-01", "2026-12-05"]:
+    print(d, risk_free_rate_asof(pd.Timestamp(d)))`,
+    trap: `Assuming this only matters for a Sharpe-style calculation, since that's the obvious place a risk-free rate shows up. Any "current X" constant hardcoded into feature code -- a current index membership list, a current sector mapping, a current universe size -- has the identical failure mode once that code is run against historical dates.`,
+    followUp: `Does the fix change if the rate only moves a few times a year, unlike daily equity prices? (No -- a slowly-changing series still needs an as-of lookup, not a constant; infrequent change isn't the same as no change, and the backtest still spans eras far from "now.")`,
+  },
 ];

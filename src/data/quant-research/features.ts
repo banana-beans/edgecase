@@ -4339,4 +4339,32 @@ feature_value = np.interp(target_moneyness, moneyness, put_call_ratio_by_strike)
 print(round(feature_value, 3))  # a blended value between the 1.075 and 1.15 strikes`,
     trap: `Rounding each day's strikes to the nearest 10% bucket and treating same-bucket strikes across different days as directly comparable. Because the available strikes shift daily, two days "in the same bucket" can be anchored to meaningfully different actual moneyness levels -- interpolation onto a fixed target preserves precision that bucketing throws away.`,
   },
+  {
+    id: "qr-features-20261209-rolling-apply-vs-vectorized",
+    module: "features",
+    title: "rolling().apply(custom_func) can be 50-100x slower than built-in rolling methods -- know when you actually need it",
+    difficulty: "core",
+    question: `You need a 20-day rolling feature. df["x"].rolling(20).mean() runs instantly on your full panel. A second feature, the 20-day rolling interquartile range, is written as df["x"].rolling(20).apply(lambda s: s.quantile(0.75) - s.quantile(0.25)) and takes minutes on the same panel. Why is the second one so much slower, and is there a faster way to get it?`,
+    thinking: `pandas' built-in rolling methods -- mean, std, sum, quantile, and friends -- run in compiled code using an incremental update algorithm: as the window slides forward, it adds the new point and removes the old one rather than recomputing from scratch, roughly constant work per step. rolling().apply(custom_func) has no such shortcut: it calls your plain python function fresh on every single window, with real per-call python interpreter overhead and no incremental trick, closer to work proportional to the window size at every step. The interquartile range doesn't actually need a custom function at all -- rolling(20).quantile(0.75) and rolling(20).quantile(0.25) are both already built-in, individually vectorized, and can simply be subtracted afterward. The habit worth building: before reaching for apply(), check whether the computation decomposes into existing rolling primitives; save apply() for logic that genuinely can't be expressed that way.`,
+    answer: `Built-in rolling methods run in compiled code with an incremental per-step update; rolling().apply(custom_func) instead calls your plain python function fresh on every window with no such shortcut, which is commonly 50-100x slower on a large panel. An IQR doesn't need apply() at all -- compute rolling(20).quantile(0.75) and rolling(20).quantile(0.25) separately, both vectorized, and subtract. Reserve apply() for computations that genuinely can't decompose into pandas' existing rolling methods.`,
+    python: `import pandas as pd
+import numpy as np
+
+rng = np.random.default_rng(0)
+x = pd.Series(rng.normal(size=5000))
+
+# SLOW: a plain python function called once per 20-row window,
+# with no incremental shortcut available to it
+iqr_apply = x.rolling(20).apply(lambda s: s.quantile(0.75) - s.quantile(0.25))
+
+# FAST: both quantiles are built-in, compiled rolling methods -- subtract after
+iqr_vectorized = x.rolling(20).quantile(0.75) - x.rolling(20).quantile(0.25)
+
+print(np.allclose(iqr_apply.dropna(), iqr_vectorized.dropna()))
+# True -- identical result, very different cost. On a wide panel (thousands
+# of names x years of daily bars) the apply() version can take minutes
+# where the vectorized version takes seconds`,
+    trap: `Assuming raw=True on rolling().apply() (which passes a numpy array instead of a Series into your function) closes most of the speed gap. It helps some by trimming Series overhead per call, but the function is still invoked once per window inside the python interpreter -- it never gets the compiled incremental algorithm built-in methods use.`,
+    followUp: `What about a genuinely custom window statistic, like a window's own linear-regression slope, with no pandas built-in equivalent? (Then apply() -- ideally raw=True, or dropping to numpy/numba directly for the heaviest cases -- is the right tool. The point isn't to avoid apply() always, it's to not reach for it on computations that already decompose into existing vectorized primitives.)`,
+  },
 ];

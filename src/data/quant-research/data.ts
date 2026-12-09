@@ -4269,4 +4269,34 @@ print(panel.isna().sum())`,
     trap: `Running df.replace(-999, pd.NA) on the already-concatenated panel. It looks like it fixes the same problem, but if -999 happens to be a real (if implausible) price somewhere, or a fourth vendor later uses -999 as a legitimate code for something unrelated, a blanket global replace has no idea which rows it should actually touch -- per-source handling at read time does.`,
     followUp: `What if two vendors use the SAME sentinel value but it means different things (vendor D also uses -999, but only for "not yet reported" rather than "bad tick")? (Then a single shared na_values value isn't safe either -- you'd need a vendor-specific flag column alongside the sentinel to disambiguate before converting anything to NaN.)`,
   },
+  {
+    id: "qr-data-20261209-groupby-nth-vs-first-last",
+    module: "data",
+    title: "groupby().first() can stitch together a row that never existed; groupby().nth(0) can't",
+    difficulty: "core",
+    question: `You want each stock's FIRST print of the day (the opening-auction trade) as a feature row. You write df.groupby(["ticker", "date"]).first(), but for a handful of names the "first" row it returns has a price of NaN even though trade_count on that same row is a normal positive number. Those two values look like they came from different trades. What's actually happening, and how does .nth(0) differ?`,
+    thinking: `groupby().first() doesn't hand you back one real, original row -- for EACH column independently, it scans down the group and returns the first non-null value it finds in that column. If the price column happens to be NaN on the very first row but trade_count isn't, first() quietly returns price from a later row and trade_count from the earlier one, stitching together a column-by-column composite that never existed as an actual trade. groupby().nth(0) instead returns the literal row sitting at position 0 in each group, exactly as recorded -- NaN price included, if that's genuinely what the first row says. The fix isn't "first() is buggy," it's recognizing these are two different questions: first() means "first non-null value per column," nth() means "the actual Nth row." For a point-in-time feature, you almost always want the real row.`,
+    answer: `groupby().first() computes the first NON-NULL value independently per column, so the "first" row it returns can be assembled from values that belong to different original rows the moment any column has an early NaN. groupby().nth(0) returns the actual row sitting at position 0 in each group, as one consistent record, NaN and all. When "the real Nth row" is the intent -- which it almost always is for a PIT-style feature -- use nth(), not first()/last().`,
+    python: `import pandas as pd
+import numpy as np
+
+df = pd.DataFrame({
+    "ticker":      ["AAPL", "AAPL", "AAPL", "MSFT", "MSFT"],
+    "date":        ["2026-01-02"] * 3 + ["2026-01-02"] * 2,
+    "price":       [np.nan, 150.2, 150.5, 310.1, 310.4],
+    "trade_count": [0, 12, 8, 5, 9],
+})
+
+# first(): first NON-NULL value PER COLUMN -- can stitch across rows
+first_per_col = df.groupby(["ticker", "date"]).first()
+print(first_per_col.loc["AAPL"])
+# price comes from row index 1 (150.2); trade_count comes from row index 0 (0) --
+# those two values never actually co-occurred in the same original trade
+
+# nth(0): the actual row at position 0, NaN price included
+actual_first_row = df.groupby(["ticker", "date"]).nth(0)
+print(actual_first_row[actual_first_row["ticker"] == "AAPL"])`,
+    trap: `Assuming .first() obviously means "the first row" because that's the plain-English reading of the word. It only equals nth(0) when there happen to be no NaNs anywhere in the group -- the moment one column has an early gap, the two diverge silently, with no warning from pandas either way.`,
+    followUp: `Does .last() have the mirror-image version of this problem? (Yes -- .last() returns the last NON-NULL value per column, so a trailing NaN in one column but not another produces the same kind of column-stitched composite at the end of the group instead of the beginning.)`,
+  },
 ];

@@ -4208,4 +4208,38 @@ print("PSR vs 1.0 benchmark:", round(psr, 3))`,
     trap: `Comparing the observed Sharpe directly to the benchmark number (1.3 > 1.0, looks fine) without accounting for estimation uncertainty at all. A short sample with fat left tails can show an observed Sharpe comfortably above a bar it has a real chance of actually being below -- a PSR well under, say, 0.95 is the signal that the comparison isn't safe yet, no matter how clean the raw Sharpe gap looks.`,
     followUp: `If you've also backtested 50 variants of this strategy before landing on the best one, does PSR alone still answer the right question? (No -- PSR still only asks about ONE strategy's true Sharpe against a fixed benchmark; reporting the best of 50 variants' PSR ignores the selection bias from picking the winner out of 50 tries, which is exactly what the Deflated Sharpe Ratio extends PSR to handle.)`,
   },
+  {
+    id: "qr-analytics-20261209-bootstrap-drawdown-distribution",
+    module: "analytics",
+    title: "A single historical max drawdown is one path; bootstrap-resampling the return sequence gives a distribution of plausible drawdowns instead",
+    difficulty: "hard",
+    question: `Your tearsheet reports a historical max drawdown of 18% over a 5-year backtest. A risk committee wants to know the probability the strategy breaches a 25% drawdown limit going forward. Is the realized 18% itself the right thing to extrapolate from, and what would you actually compute to answer their question?`,
+    thinking: `The historical max drawdown is a single realized number from ONE specific ordering of returns that actually happened -- it tells you what occurred, not how likely a worse outcome was, or what could plausibly occur under a different ordering of the same underlying return-generating process. Bootstrap resampling addresses exactly this: repeatedly draw new sequences of returns from the historical sample -- in overlapping or moving BLOCKS, to preserve autocorrelation and volatility clustering rather than scrambling days independently -- recompute the equity curve and its max drawdown for each resampled path, and build up an empirical distribution of max drawdowns across thousands of simulated paths instead of trusting the single realized 18%. That distribution directly answers the committee's actual question: the fraction of simulated paths that breach 25% is a genuine probability estimate, something one historical number structurally cannot provide on its own, since a point estimate carries no sense of how much the outcome could have varied.`,
+    answer: `The 18% is one realized path, not a probability distribution -- it says what happened, not how likely a worse outcome was. Block-bootstrap the historical returns (resampling in chunks, not individual days, to preserve autocorrelation) into thousands of alternative, equally-plausible return sequences, recompute each path's max drawdown, and read the probability of breaching 25% directly off the resulting empirical distribution's tail -- a single historical number can't answer a "probability of breach" question by itself.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+daily_returns = rng.normal(0.0005, 0.012, 1260)  # stand-in 5-year daily history
+
+def max_drawdown(returns: np.ndarray) -> float:
+    equity = (1 + returns).cumprod()
+    running_max = np.maximum.accumulate(equity)
+    return (equity / running_max - 1).min()
+
+n_paths = 2000
+block_size = 20  # resample in ~1-month blocks to roughly preserve autocorrelation
+n_blocks = len(daily_returns) // block_size
+
+drawdowns = np.empty(n_paths)
+for i in range(n_paths):
+    block_starts = rng.integers(0, n_blocks, size=n_blocks) * block_size
+    path = np.concatenate([daily_returns[s : s + block_size] for s in block_starts])
+    drawdowns[i] = max_drawdown(path)
+
+print("historical (single-path) max drawdown:", round(max_drawdown(daily_returns), 3))
+print("bootstrap median drawdown:            ", round(np.median(drawdowns), 3))
+print("P(drawdown worse than -25%):          ", round((drawdowns < -0.25).mean(), 3))`,
+    trap: `Bootstrapping with simple random resampling of individual days (i.i.d. draws) instead of blocks. That destroys any real autocorrelation or volatility clustering in the original series, which usually makes simulated drawdowns look LESS severe than they'd actually tend to be, understating true tail risk.`,
+    followUp: `If the strategy's return-generating process might have genuinely changed -- a regime shift, not just a different random ordering of the same regime -- does block bootstrap on the full 5-year history still answer the right question? (Not fully -- block bootstrap assumes the historical sample represents the FUTURE process; with a suspected regime shift, resample from a more recent or regime-matched subsample, or model regime risk explicitly, rather than treating the whole 5-year history as equally representative of what's ahead.)`,
+  },
 ];

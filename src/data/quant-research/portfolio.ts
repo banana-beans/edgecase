@@ -4217,4 +4217,36 @@ print("before:", orig_sector_exposure)
 print("after (naive):", new_sector_exposure)  # sector 1's weight share jumped, unchecked`,
     trap: `Assuming "proportional" means "neutral" or "safe." Proportional redistribution is neutral only with respect to the RELATIVE weights among survivors -- it says nothing about whether the book's absolute sector, beta, or factor exposures are still inside the limits the optimizer was originally asked to respect.`,
   },
+  {
+    id: "qr-portfolio-20261209-sqrt-time-scaling-autocorrelated-covariance",
+    module: "portfolio",
+    title: "Scaling a daily covariance matrix to a weekly rebalance horizon by multiplying by 5 only works if returns are serially uncorrelated",
+    difficulty: "core",
+    question: `Your alpha and risk model are both estimated from daily returns, but you rebalance weekly, so you scale the daily covariance matrix by 5 (trading days per week) to get a "weekly" covariance matrix for the optimizer, mirroring the familiar sqrt(T) rule for volatility. Is multiplying the daily covariance matrix by 5 actually the right way to get a weekly covariance matrix?`,
+    thinking: `The sqrt(T) scaling for volatility, and the matching xT scaling for variance and covariance, is derived under the assumption that returns are i.i.d. -- uncorrelated from one day to the next -- so the variance of a sum of T daily returns is exactly T times the daily variance. Plenty of real return series, especially after momentum, mean-reversion, or illiquidity effects, carry nonzero day-to-day autocorrelation, and the variance of a sum of CORRELATED variables isn't just the sum of their individual variances -- it also depends on every cross-day covariance term, which a bare x5 multiply discards entirely. Positive autocorrelation makes the true weekly variance LARGER than 5x the daily number (trends compound); negative autocorrelation (mean reversion) makes it smaller. The same logic hits the off-diagonal covariance entries too, so a naively x5-scaled matrix can misstate both single-name risk and pairwise correlation at the horizon the optimizer actually needs, in either direction depending on each name's own autocorrelation.`,
+    answer: `Only under the implicit assumption that daily returns are serially uncorrelated -- then variance really does scale linearly with time. The moment a return series has nonzero day-to-day autocorrelation (momentum makes it positive, mean-reversion/illiquidity makes it negative), the true weekly variance is 5x the daily variance PLUS cross-day covariance terms the naive x5 scaling drops entirely, over- or understating weekly risk depending on each name's own autocorrelation structure. Either estimate the covariance matrix directly from weekly, non-overlapping returns matched to the real rebalance horizon, or apply an explicit autocorrelation correction instead of a bare multiply.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+n = 2000
+
+# a return series with POSITIVE day-to-day autocorrelation (momentum-like)
+eps = rng.normal(scale=0.01, size=n)
+daily_ret = np.zeros(n)
+for t in range(1, n):
+    daily_ret[t] = 0.3 * daily_ret[t - 1] + eps[t]  # AR(1), positive persistence
+
+daily_var = daily_ret.var()
+naive_weekly_var = daily_var * 5  # the naive x5 scaling
+
+# true weekly variance: sum consecutive 5-day blocks directly, then take variance
+weekly_sums = daily_ret[: (n // 5) * 5].reshape(-1, 5).sum(axis=1)
+true_weekly_var = weekly_sums.var()
+
+print("naive x5-scaled weekly variance:", round(naive_weekly_var, 6))
+print("true weekly variance (direct): ", round(true_weekly_var, 6))
+# true variance runs noticeably higher -- positive autocorrelation means
+# the x5 scaling understates real weekly risk`,
+    trap: `Assuming the scaling error "averages out" across the portfolio because some names have positive and some negative autocorrelation. It doesn't cancel inside the covariance MATRIX the way it might in a back-of-envelope total-portfolio-variance check -- every entry, including off-diagonal correlations, is mis-scaled independently, which can distort the optimizer's relative risk tradeoffs between specific pairs of names even if the aggregate error happens to look small.`,
+  },
 ];
