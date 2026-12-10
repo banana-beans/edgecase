@@ -4445,4 +4445,38 @@ print("within-sector IC: ", within_sector_ic.round(3).to_dict())  # negative in 
     trap: `Checking IC only at the pooled, whole-universe level because it's the simplest number to compute, and treating a positive pooled result as confirmation the signal works. Any signal correlated with a persistent grouping (sector, country, market-cap bucket) needs its IC checked within that grouping before the pooled headline number is trusted at all.`,
     followUp: `Would demeaning the signal by sector before computing one pooled IC give the same answer as averaging each sector's own IC? (Close, but not identical -- demeaning removes sector-level differences from the signal before correlating in one pass, while averaging per-sector ICs computes each sector's relationship separately and combines after; the two coincide when sectors are similar in size and dispersion, and can diverge when they aren't.)`,
   },
+  {
+    id: "qr-stats-20261210-newey-west-autocorrelated-ic-tstat",
+    module: "stats",
+    title: "A plain standard error on a daily IC time series overstates significance when the IC series itself is autocorrelated -- Newey-West corrects it",
+    difficulty: "hard",
+    question: `You compute a signal's daily rank IC over 3 years and get a t-stat (mean IC divided by the naive standard error of the mean) of 3.1 -- comfortably significant. But the daily IC series itself is noticeably autocorrelated: a good day tends to follow a good day. Does the naive t-stat still mean what you think it means?`,
+    thinking: `The naive standard-error-of-the-mean formula, std divided by sqrt(n), assumes every daily IC observation is an INDEPENDENT draw, so each extra day of data contributes a full, fresh unit of information. When the IC series is autocorrelated, consecutive days aren't independent -- they carry overlapping, partially redundant information, common when the IC is computed off a slow-moving feature, or the strategy's signal itself decays over several days rather than resetting daily -- so n days of data carry fewer than n independent units of real information, meaning the naive formula understates the TRUE standard error and the naive t-stat is inflated above what the data can actually support. The Newey-West correction estimates a standard error that accounts for a chosen number of autocorrelation lags, explicitly down-weighting the overlapping information rather than counting every day as if it were a fresh independent observation.`,
+    answer: `No -- the naive std/sqrt(n) standard error assumes every day is an independent observation, so autocorrelated IC days are carrying overlapping, redundant information that the naive formula counts as if it were fully new each day, understating the true standard error and inflating the t-stat. Use a Newey-West (heteroskedasticity-and-autocorrelation-consistent) standard error instead, which explicitly accounts for a chosen number of autocorrelation lags before computing the t-stat.`,
+    python: `import numpy as np
+import statsmodels.api as sm
+
+rng = np.random.default_rng(0)
+n = 750
+
+# an IC series with positive day-to-day autocorrelation, not i.i.d. noise
+eps = rng.normal(0, 0.2, n)
+ic = np.zeros(n)
+for t in range(1, n):
+    ic[t] = 0.3 * ic[t - 1] + eps[t]
+ic += 0.015  # small genuine positive mean IC on top of the AR(1) noise
+
+naive_se = ic.std(ddof=1) / np.sqrt(n)
+naive_t = ic.mean() / naive_se
+
+# Newey-West SE via OLS of ic on a constant, with HAC (lag-adjusted) covariance
+model = sm.OLS(ic, np.ones(n)).fit(cov_type="HAC", cov_kwds={"maxlags": 10})
+
+print("naive t-stat:     ", round(naive_t, 2))
+print("Newey-West t-stat:", round(model.tvalues[0], 2))
+# the HAC-corrected t-stat comes out noticeably lower -- the naive
+# version overstated how much independent evidence 750 days really gives`,
+    trap: `Assuming "autocorrelation is a time-series-specific concern that doesn't apply to IC testing" because IC itself isn't a price series. IC is just a time series like any other, and any time series with momentum in it needs the same standard-error correction, regardless of what the series represents economically.`,
+    followUp: `How many lags should you use for a daily IC series? (A common rule of thumb is around n^(1/4), or a number validated against how long the IC series' own autocorrelation function takes to decay to roughly zero -- too few lags under-corrects, too many adds noise to the standard-error estimate itself.)`,
+  },
 ];

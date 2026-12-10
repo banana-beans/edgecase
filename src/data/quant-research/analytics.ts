@@ -4242,4 +4242,28 @@ print("P(drawdown worse than -25%):          ", round((drawdowns < -0.25).mean()
     trap: `Bootstrapping with simple random resampling of individual days (i.i.d. draws) instead of blocks. That destroys any real autocorrelation or volatility clustering in the original series, which usually makes simulated drawdowns look LESS severe than they'd actually tend to be, understating true tail risk.`,
     followUp: `If the strategy's return-generating process might have genuinely changed -- a regime shift, not just a different random ordering of the same regime -- does block bootstrap on the full 5-year history still answer the right question? (Not fully -- block bootstrap assumes the historical sample represents the FUTURE process; with a suspected regime shift, resample from a more recent or regime-matched subsample, or model regime risk explicitly, rather than treating the whole 5-year history as equally representative of what's ahead.)`,
   },
+  {
+    id: "qr-analytics-20261210-annualization-factor-mismatch-sharpe-comparison",
+    module: "analytics",
+    title: "Comparing a Sharpe computed from daily returns against one computed from monthly returns, both annualized with the same sqrt(252), isn't actually comparing the same thing",
+    difficulty: "warmup",
+    question: `You report your strategy's Sharpe ratio as 1.8, annualized by multiplying the daily Sharpe by sqrt(252). A competing fund reports theirs as 2.1, computed from monthly returns and also annualized by multiplying by sqrt(252), "because that's the annualization factor." Is the 2.1 actually directly comparable to your 1.8?`,
+    thinking: `The sqrt(T) annualization rule converts a Sharpe computed at one observation frequency into an annualized figure by multiplying by the square root of how many of THAT frequency's periods make up a year -- sqrt(252) for daily, since there are roughly 252 trading days a year, sqrt(12) for monthly, sqrt(52) for weekly. Reusing sqrt(252) on a MONTHLY Sharpe applies the wrong multiplier entirely, inflating it far beyond what a correct monthly-to-annual conversion would give, since sqrt(12) is much smaller than sqrt(252) -- the competing fund's 2.1 is artificially overstated by exactly that scaling error, not a genuinely stronger risk-adjusted return. Before comparing two Sharpe numbers at all, the first question has to be what base frequency each one was computed at and whether the correct frequency-specific multiplier was actually applied -- they're not comparable by just reading off the final reported number.`,
+    answer: `No -- the sqrt(T) annualization multiplier is specific to the observation frequency it's converting FROM: sqrt(252) for daily, sqrt(12) for monthly, sqrt(52) for weekly. Applying sqrt(252) to a monthly Sharpe uses the wrong, much larger multiplier, artificially inflating the annualized number well beyond a correct monthly-to-annual conversion. Before comparing two reported Sharpes, check what frequency each was computed at and whether the matching multiplier was actually used -- the 2.1 isn't safely comparable to your 1.8 until that's confirmed.`,
+    python: `import numpy as np
+
+monthly_mean = 0.012
+monthly_std = 0.035
+monthly_sharpe = monthly_mean / monthly_std
+
+wrong_annualized = monthly_sharpe * np.sqrt(252)   # treats months like days
+right_annualized = monthly_sharpe * np.sqrt(12)    # correct: 12 months/year
+
+print("monthly Sharpe:          ", round(monthly_sharpe, 3))
+print("wrong (sqrt 252) annual: ", round(wrong_annualized, 3))
+print("right (sqrt 12) annual:  ", round(right_annualized, 3))
+# the sqrt(252) version is inflated by a factor of sqrt(252/12) ~= 4.6x
+# relative to the correctly annualized number`,
+    trap: `Assuming "annualized" is itself a well-defined, comparable endpoint regardless of which frequency the raw Sharpe came from. The annualization is only correct if the multiplier matches the frequency it's annualizing FROM, which has to be checked, not assumed, whenever comparing two external Sharpe numbers.`,
+  },
 ];

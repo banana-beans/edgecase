@@ -4079,4 +4079,26 @@ print(round(minutes_into_session, 1))`,
     trap: `Patching this by hardcoding a fixed offset for "the exchange's timezone" (e.g., always subtract 5 hours for NYSE). That's only correct outside DST transitions -- tz_convert against a real IANA timezone name handles the DST switch automatically twice a year; a fixed numeric offset does not.`,
     followUp: `Does running the same pipeline across containers in different cloud regions make this worse? (Yes -- naive now() can then differ by container too, so the bug stops being even consistently wrong; it becomes non-deterministic across runs of "the same" job, which is exactly the kind of thing that's miserable to debug after the fact.)`,
   },
+  {
+    id: "qr-calendars-20261210-dst-transition-overnight-real-hours",
+    module: "calendars",
+    title: "A DST transition day changes how many real hours the market was closed overnight -- naive timestamp subtraction doesn't know that",
+    difficulty: "core",
+    question: `You compute an "overnight holding period in hours" feature as (next_open_timestamp - today_close_timestamp), both stored as naive local-exchange timestamps, to normalize an overnight-return feature by elapsed real time. Twice a year this number comes out exactly one hour off from what every other day shows. What's going on, and how do you fix the timestamps?`,
+    thinking: `Naive timestamps carry no timezone information, so subtracting two naive local-time timestamps does plain wall-clock arithmetic -- it assumes local civil time advances at a constant rate, which is false exactly at DST transitions, when the clock jumps forward an hour (spring) or repeats an hour (fall). A plain Timedelta subtraction on naive timestamps silently uses wall-clock math, which is wrong by exactly one hour on the two days the UTC offset itself changes between the two timestamps you're diffing. The fix is to localize both timestamps to a real IANA timezone (e.g. "America/New_York") before subtracting -- tz-aware subtraction correctly nets out the offset change at the exact moment it happens, giving true elapsed real time instead of a civil-clock illusion.`,
+    answer: `Naive timestamp subtraction does wall-clock arithmetic that assumes local civil time advances at a constant rate, which is false exactly at DST transitions, when the UTC offset shifts by an hour between the two timestamps being diffed. Localize both timestamps to a real IANA timezone before subtracting (tz_localize, or construct with tz="America/New_York"); tz-aware Timestamp subtraction correctly nets out the offset change and returns true elapsed real time, not civil-clock time.`,
+    python: `import pandas as pd
+
+# naive timestamps around a US spring-forward transition (clocks skip 2am->3am)
+close_naive = pd.Timestamp("2026-03-13 16:00:00")
+open_naive = pd.Timestamp("2026-03-16 09:30:00")
+print(open_naive - close_naive)  # looks like a plain ~65.5 hour gap -- wrong by 1 hour
+
+# fix: localize both to the real exchange timezone before subtracting
+close_aware = close_naive.tz_localize("America/New_York")
+open_aware = open_naive.tz_localize("America/New_York")
+print(open_aware - close_aware)  # correctly nets out the DST hour that was skipped`,
+    trap: `Patching this by special-casing "add or subtract one hour on DST transition dates." That requires maintaining your own DST transition calendar by hand and gets the sign wrong half the time (spring-forward vs fall-back); tz-aware arithmetic handles both directions automatically from the IANA timezone database.`,
+    followUp: `Does this affect a feature computed purely from trading-day counts, like "held for 3 trading days"? (No -- a trading-day count isn't affected by how many literal hours a session spanned. Only elapsed-REAL-TIME features, like funding-rate accrual or theta decay by calendar time, need tz-aware real-time subtraction.)`,
+  },
 ];

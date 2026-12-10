@@ -4390,4 +4390,33 @@ for d in ["2008-11-01", "2020-07-01", "2026-12-05"]:
     trap: `Assuming this only matters for a Sharpe-style calculation, since that's the obvious place a risk-free rate shows up. Any "current X" constant hardcoded into feature code -- a current index membership list, a current sector mapping, a current universe size -- has the identical failure mode once that code is run against historical dates.`,
     followUp: `Does the fix change if the rate only moves a few times a year, unlike daily equity prices? (No -- a slowly-changing series still needs an as-of lookup, not a constant; infrequent change isn't the same as no change, and the backtest still spans eras far from "now.")`,
   },
+  {
+    id: "qr-pit-20261210-restated-fundamentals-vs-originally-reported",
+    module: "pit",
+    title: "A vendor's 'latest' fundamentals field silently swaps in a LATER restated number -- not what the market actually saw on the original filing date",
+    difficulty: "warmup",
+    question: `You join quarterly revenue onto your price panel using a vendor's standard "revenue" field, keyed by fiscal quarter-end date. For some companies, that number differs from what was reported in the original 10-Q filed at the time. What's going on, and which number should a backtest actually use?`,
+    thinking: `Companies periodically restate prior-period financials, correcting an accounting error or reclassifying a line item, and many vendors update their historical "revenue" field in place to reflect the restated figure, rather than keeping the ORIGINALLY reported number frozen on its original filing date. The market, on the original filing date, only ever saw the originally reported number -- the restatement, when it happens, is itself new information released on a LATER date, and should be treated as its own separate as-of data point, not retroactively substituted into history. Using the vendor's "current" revenue field for a historical join is the same category of lookahead bug as a hardcoded current constant or a committee decision date -- it's PIT-looking history, keyed to a value the market hadn't actually seen on that date.`,
+    answer: `Vendors often update a historical fundamentals field in place when a company restates prior results, so the "revenue" value attached to an old fiscal quarter can silently become the LATER restated number rather than what was originally filed. The market only saw the originally reported figure on the original filing date -- use the vendor's originally-reported (as-first-reported) field for historical joins, and treat any later restatement as its own new as-of data point released on its own later date, not a retroactive edit to history.`,
+    python: `import pandas as pd
+
+fundamentals = pd.DataFrame({
+    "ticker": ["ACME", "ACME"],
+    "fiscal_quarter_end": pd.to_datetime(["2025-09-30", "2025-09-30"]),
+    "as_of": pd.to_datetime(["2025-10-25", "2026-02-10"]),  # original, then restated
+    "revenue": [482_000_000, 465_000_000],  # restatement lowered the figure
+    "is_original": [True, False],
+})
+
+def revenue_known_on(df: pd.DataFrame, as_of_date: pd.Timestamp) -> float:
+    # the market only ever saw the ORIGINALLY reported value until a
+    # restatement's own as_of date actually arrived
+    known = df[df["as_of"] <= as_of_date].sort_values("as_of")
+    return known.iloc[-1]["revenue"] if len(known) else float("nan")
+
+print(revenue_known_on(fundamentals, pd.Timestamp("2025-11-01")))  # 482,000,000
+print(revenue_known_on(fundamentals, pd.Timestamp("2026-03-01")))  # 465,000,000`,
+    trap: `Assuming a restated number is simply "more accurate" and therefore safe to use everywhere. It's more accurate about the true state of the world, but using it for a historical date substitutes information the market couldn't have had, which is exactly the bias a PIT discipline exists to prevent.`,
+    followUp: `If a vendor only exposes the current, already-restated field and no as-first-reported history, is there a workaround? (Only a partial one -- flag quarters with a known history of restatement as higher-risk for this bias, or source an as-first-reported feed from a different vendor for those names; there's no way to reconstruct the original number purely from a field that's already been overwritten.)`,
+  },
 ];

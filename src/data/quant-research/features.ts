@@ -4367,4 +4367,35 @@ print(np.allclose(iqr_apply.dropna(), iqr_vectorized.dropna()))
     trap: `Assuming raw=True on rolling().apply() (which passes a numpy array instead of a Series into your function) closes most of the speed gap. It helps some by trimming Series overhead per call, but the function is still invoked once per window inside the python interpreter -- it never gets the compiled incremental algorithm built-in methods use.`,
     followUp: `What about a genuinely custom window statistic, like a window's own linear-regression slope, with no pandas built-in equivalent? (Then apply() -- ideally raw=True, or dropping to numpy/numba directly for the heaviest cases -- is the right tool. The point isn't to avoid apply() always, it's to not reach for it on computations that already decompose into existing vectorized primitives.)`,
   },
+  {
+    id: "qr-features-20261210-winsorize-before-not-after-zscore",
+    module: "features",
+    title: "Winsorizing after z-scoring lets the very outliers you're trying to suppress distort the mean and std used to compute the z-score in the first place",
+    difficulty: "core",
+    question: `Your feature pipeline computes a cross-sectional z-score of a raw signal, then winsorizes the z-scored values by clipping anything beyond +/-3 to +/-3. A teammate points out this order is backwards. Why does it matter, and what's the right order?`,
+    thinking: `Think about what the z-score's mean and std are computed FROM: the raw signal values, outliers included, since nothing has clipped them yet at that point. A few extreme raw outliers inflate the std used in the z-score formula, which COMPRESSES every other name's z-score toward zero -- the opposite of what winsorizing is meant to achieve, and it happens before you ever get a chance to clip anything. Clipping the z-scores afterward only trims the already-distorted output; it does nothing to undo the damage the outliers already did to the mean and std that produced every OTHER name's score. The fix is to winsorize the raw signal first, clipping to some percentile or MAD-based bound, THEN compute mean, std, and z-score on the already-cleaned values, so the outliers never get a chance to pollute the denominator in the first place.`,
+    answer: `Winsorizing after z-scoring is too late -- the mean and std used in the z-score formula are already computed from the raw, un-clipped values, so a few extreme outliers inflate the std and compress every other name's z-score toward zero before any clipping happens; clipping the z-scored output afterward doesn't undo that. Winsorize the raw signal first, clipping to a percentile or MAD-based bound, then compute the mean, std, and z-score on the already-cleaned values.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+signal = pd.Series(rng.normal(0, 1, 199).tolist() + [40.0])  # one wild outlier
+
+# WRONG order: z-score first (std is already inflated by the outlier),
+# then clip the z-scored output
+z_then_clip = (signal - signal.mean()) / signal.std()
+z_then_clip_clipped = z_then_clip.clip(-3, 3)
+
+# RIGHT order: winsorize the raw signal first, then z-score the clean values
+raw_clipped = signal.clip(signal.quantile(0.01), signal.quantile(0.99))
+clip_then_z = (raw_clipped - raw_clipped.mean()) / raw_clipped.std()
+
+print("std used when z-scoring first: ", round(signal.std(), 3))
+print("std used when winsorizing first:", round(raw_clipped.std(), 3))
+print("a typical name's z-score, wrong order:", round(z_then_clip_clipped.iloc[0], 3))
+print("a typical name's z-score, right order:", round(clip_then_z.iloc[0], 3))
+# the right-order z-score is noticeably larger in magnitude -- the wrong
+# order quietly compressed everyone else toward zero`,
+    trap: `Assuming any order gives "basically the same result" since both winsorizing and z-scoring are meant to tame outliers in the same signal. They interact through a shared input, the std, in a specific direction -- only one order actually protects the std from the outlier it's trying to neutralize.`,
+  },
 ];

@@ -4272,4 +4272,38 @@ print(rolling_premium.round(2).tolist())`,
     trap: `Treating NAV as "ground truth" just because it's labeled NAV. For many fixed-income and international ETFs, NAV itself is built from stale or model-based marks on the underlying basket, and the continuously-traded market price can be the fresher, more accurate number -- "correcting toward NAV" can mean throwing away the more current one.`,
     followUp: `Does a sudden, single-day spike in premium/discount deserve the same hands-off treatment as a persistent multi-day one? (Not necessarily -- a one-day spike is more likely a genuine bad tick or a late NAV calculation; it's the PERSISTENT, multi-day divergence that's the signature of a real structural wrapper/NAV gap worth keeping, not deleting.)`,
   },
+  {
+    id: "qr-cleaning-20261210-survivorship-bias-current-constituents",
+    module: "cleaning",
+    title: "Building a historical universe from today's index constituents silently deletes every name that was later delisted, acquired, or went bankrupt",
+    difficulty: "hard",
+    question: `You backtest a long-only equity strategy on "the S&P 500" over the last 20 years by taking today's list of 500 constituent tickers and pulling each one's full 20-year price history. The backtest shows a suspiciously high average return and a suspiciously low volatility compared to the real historical index. What's wrong with the universe construction, and how should it actually be built?`,
+    thinking: `Today's constituent list is survivorship-FILTERED by construction -- it only contains names that are still around and still large enough to remain in the index right now, which systematically excludes every company that was removed for underperforming, got acquired, or went bankrupt over those 20 years. Averaging returns only over survivors overstates the true historical mean return, since exactly the bad outcomes were deleted, and understates true volatility, since some of the most volatile, failing names are gone -- a classic selection-on-the-outcome bias, not a random data gap. The correct universe needs the index's actual HISTORICAL point-in-time membership, which tickers were constituents on each historical date, additions and removals both, not today's roster projected backward onto history it wasn't actually part of.`,
+    answer: `Today's constituent list already excludes every company removed over 20 years for underperforming, being acquired, or going bankrupt -- it's survivorship-filtered by construction, not a random sample of history. Averaging only over survivors overstates true historical mean return and understates true volatility, since the worst outcomes were deleted by definition. Build the universe from the index's actual point-in-time historical membership (additions and removals by date), not today's roster backfilled across the full 20 years.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+
+# "survivors": 10 names still around today, ordinary return distribution
+survivor_returns = rng.normal(0.0004, 0.012, size=(1000, 10))
+
+# the true historical universe also included 2 names that went to zero
+# partway through -- a real outcome a survivors-only pull would never see
+delisted_returns = survivor_returns[:, :2].copy()
+delisted_returns[500:, 0] = -1.0  # one name is wiped out at day 500
+delisted_returns[700:, 1] = -1.0  # another wiped out at day 700
+
+survivors_only_mean = survivor_returns.mean()
+full_universe_mean = np.concatenate(
+    [survivor_returns, delisted_returns], axis=1
+).mean()
+
+print("survivors-only mean daily return:", round(survivors_only_mean, 6))
+print("full point-in-time universe mean:", round(full_universe_mean, 6))
+# the full universe's mean is pulled down by the two names that failed --
+# exactly the outcomes a today's-list pull silently drops`,
+    trap: `Thinking this only matters for strategies that explicitly reference index membership. Any "build my universe from today's list of tickers I still have clean data for" shortcut has the identical bias, even for a strategy that never mentions index membership at all.`,
+    followUp: `Does survivorship bias shrink if you only trade large, liquid, currently-well-known names? (It narrows, but rarely eliminates, the bias -- a megacap-only universe still drops names that WERE megacap and later collapsed, like a financial-crisis-era bank, so point-in-time membership still matters even inside a segment that seems to obviously survive.)`,
+  },
 ];

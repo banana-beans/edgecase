@@ -4207,4 +4207,34 @@ print("right pnl:", right_pnl.round(2).tolist())
 # not $122.50`,
     trap: `Hardcoding one multiplier (say, $50) as a single global constant reused for every futures instrument in a multi-contract backtest. Multipliers differ by contract -- applying the E-mini's $50 to a completely different future silently misprices every trade in that instrument by whatever factor its real multiplier differs by.`,
   },
+  {
+    id: "qr-backtest-20261210-same-bar-signal-and-entry-price-overlap",
+    module: "backtest",
+    title: "Computing today's signal from today's close, then using today's close as today's entry price, lets the trade pretend it filled before the bar that produced the signal even finished",
+    difficulty: "hard",
+    question: `Your daily strategy computes a momentum signal using each day's close price, then enters at that SAME day's close price. The backtest shows strong returns. What's the timing problem here, even though every single price used is a real, historical number that genuinely existed?`,
+    thinking: `Every number here is real and genuinely historical, so this isn't the usual future-data lookahead bug -- the problem is operational sequencing, not data fabrication. To know today's close, you have to wait for today's SESSION TO END; a real trader cannot act on "today's close" until after the market has already closed for the day, at which point today's own close is no longer available as an entry price -- the earliest real fill is tomorrow's open, or some later price. Using today's close as the entry price assumes execution happens at the identical instant the input data became available, with zero decision, order-routing, or market-access latency -- a timing error of exactly one bar, in the backtest's favor, that compounds across every single trade. The fix is to lag the entry by at least one bar: compute the signal off today's close, but enter at tomorrow's open, or a later, explicitly modeled fill price, never the same bar's own close.`,
+    answer: `Every price used is genuinely historical, so this isn't a future-data leak -- it's a sequencing error: today's close only becomes knowable once today's session has fully ended, at which point it's too late to also use it as today's own entry price. That assumes zero latency between signal availability and execution, overstating returns by exactly one bar of information advantage on every trade. Lag the entry by at least one bar -- signal off today's close, enter at tomorrow's open or a later realistic fill -- never the same bar's own close.`,
+    python: `import pandas as pd
+
+prices = pd.Series([100, 102, 101, 105, 108, 104],
+                    index=pd.bdate_range("2026-01-01", periods=6))
+signal = (prices.pct_change(2) > 0).astype(int)  # 1 = long, on 2-day momentum
+
+# WRONG: enters at the SAME close used to compute today's signal
+wrong_entry = prices
+wrong_next_ret = prices.shift(-1) / wrong_entry - 1
+wrong_pnl = (signal * wrong_next_ret).dropna()
+
+# RIGHT: the earliest a real order could fill is tomorrow's open --
+# shift the entry forward one bar relative to the signal's own close
+opens_tomorrow = prices.shift(-1)  # stand-in for a real next-day open series
+right_next_ret = prices.shift(-2) / opens_tomorrow - 1
+right_pnl = (signal * right_next_ret).dropna()
+
+print("wrong (same-bar entry) pnl:", wrong_pnl.round(4).tolist())
+print("right (lagged entry) pnl:  ", right_pnl.round(4).tolist())`,
+    trap: `Assuming this is already fixed by using shift(1) somewhere in the pipeline, without checking which specific price column the shift was applied to. A shift applied to the SIGNAL but not to the price used as entry, or vice versa, can still leave the entry price and the triggering bar's close pointing at the same day.`,
+    followUp: `Does entering at tomorrow's open fully solve the problem, or is there a residual gap? (It removes the same-bar impossibility, but there's still a modeling choice about whether the open print itself is a realistic fill, especially for less liquid names where the open can be thin or stale relative to where a real order would actually clear.)`,
+  },
 ];

@@ -4249,4 +4249,33 @@ print("true weekly variance (direct): ", round(true_weekly_var, 6))
 # the x5 scaling understates real weekly risk`,
     trap: `Assuming the scaling error "averages out" across the portfolio because some names have positive and some negative autocorrelation. It doesn't cancel inside the covariance MATRIX the way it might in a back-of-envelope total-portfolio-variance check -- every entry, including off-diagonal correlations, is mis-scaled independently, which can distort the optimizer's relative risk tradeoffs between specific pairs of names even if the aggregate error happens to look small.`,
   },
+  {
+    id: "qr-portfolio-20261210-price-drift-forces-rebalance-without-new-signal",
+    module: "portfolio",
+    title: "Portfolio weights drift away from target purely from price moves -- rebalancing can be necessary even when your buy list and signal haven't changed at all",
+    difficulty: "warmup",
+    question: `Your target weights are set at a monthly rebalance and you make no new trades in between. A teammate asks why you'd ever need to trade again before next month's rebalance if the signal hasn't changed. What's the answer?`,
+    thinking: `A portfolio's weight in any name is position value divided by total portfolio value, and both of those numbers move every single day purely from price changes, independent of whether your signal or buy list has changed at all. A name that outperforms the rest of the book mechanically grows its OWN weight, since its value went up relative to the total, even though nobody bought more of it, and a name that underperforms mechanically shrinks its weight -- pure arithmetic drift, with zero new information involved. Left unchecked between rebalances, this drift alone changes the book's realized risk exposures, concentrating it in whatever outperformed and reducing diversification, away from what the original optimization intended, which is exactly why some strategies rebalance on a drift-threshold trigger, such as any name off by more than 20% of its target weight, rather than purely on a fixed calendar schedule.`,
+    answer: `Weight is position value over total portfolio value, and both numbers move every day from price changes alone -- a name that outperforms the rest of the book mechanically grows its own weight even with zero new trades, and an underperformer mechanically shrinks. Left alone between calendar rebalances, this drift changes the book's realized risk exposures away from what the optimizer intended, which is why some strategies add a drift-threshold trigger, rebalancing any name off by more than some percent of target, on top of or instead of a purely fixed calendar schedule.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+names = ["A", "B", "C"]
+target_weights = pd.Series([0.4, 0.35, 0.25], index=names)
+
+shares_value_day0 = target_weights * 1_000_000  # dollar value per name, day 0
+
+# simulate 60 trading days of price returns -- no new trades happen at all
+daily_rets = pd.DataFrame(
+    rng.normal(0.0005, 0.015, size=(60, 3)), columns=names
+)
+value_path = (1 + daily_rets).cumprod() * shares_value_day0
+current_weights = value_path.div(value_path.sum(axis=1), axis=0)
+
+print("target weights:        ", target_weights.round(3).to_dict())
+print("weights after 60 days: ", current_weights.iloc[-1].round(3).to_dict())
+# no trade was ever made, yet the weights no longer match target at all`,
+    trap: `Assuming "no new signal" means "no need to trade." Trading purely to correct price-drift-caused weight deviation is a real, distinct reason to trade that has nothing to do with the signal changing at all.`,
+  },
 ];

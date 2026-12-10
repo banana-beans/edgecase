@@ -4299,4 +4299,38 @@ print(actual_first_row[actual_first_row["ticker"] == "AAPL"])`,
     trap: `Assuming .first() obviously means "the first row" because that's the plain-English reading of the word. It only equals nth(0) when there happen to be no NaNs anywhere in the group -- the moment one column has an early gap, the two diverge silently, with no warning from pandas either way.`,
     followUp: `Does .last() have the mirror-image version of this problem? (Yes -- .last() returns the last NON-NULL value per column, so a trailing NaN in one column but not another produces the same kind of column-stitched composite at the end of the group instead of the beginning.)`,
   },
+  {
+    id: "qr-data-20261210-merge-duplicate-keys-row-explosion",
+    module: "data",
+    title: "Merging on a key that isn't actually unique on one side silently multiplies rows -- check cardinality before trusting the join",
+    difficulty: "core",
+    question: `You merge a daily price panel (one row per ticker-date) against a reference table of sector mappings on "ticker" alone. After the merge, your row count jumps from 500,000 to over 2 million, and several price rows now appear duplicated 4-5 times. What happened, and how do you prevent it before the merge even runs?`,
+    thinking: `When you merge, pandas matches every row in the left table to EVERY row in the right table that shares that key -- a cartesian product on duplicates, not an error, a completely well-defined operation that only ever surprises you when you forgot one side had repeats. The sector table apparently kept multiple rows per ticker, maybe a history of ticker reassignments, or duplicate rows from a bad upstream join. You can't spot this from the output, since merge raises no warning by default -- the right instinct is to verify key uniqueness BEFORE merging, not after noticing row counts look wrong: check reference_table["ticker"].is_unique, and fail loudly with validate="one_to_many" (or stricter) inside merge() itself, rather than silently accepting whatever cardinality the data happens to have that day.`,
+    answer: `merge() matches every left row to every right row sharing the key, so if the right table has duplicate tickers, each left row gets copied once per duplicate -- a cartesian product on the repeated key, not a bug in merge itself. Before merging, check df["ticker"].is_unique on whichever side should be unique, or pass validate="one_to_many" (or "one_to_one") to merge(), which raises MergeError immediately instead of silently producing a row-inflated result.`,
+    python: `import pandas as pd
+
+prices = pd.DataFrame({
+    "ticker": ["AAPL", "AAPL", "MSFT"],
+    "date": ["2026-01-02", "2026-01-03", "2026-01-02"],
+    "close": [150.1, 151.2, 310.5],
+})
+
+# sector table has an accidental duplicate row for AAPL (e.g. a stale
+# reassignment record that was never cleaned up)
+sectors = pd.DataFrame({
+    "ticker": ["AAPL", "AAPL", "MSFT"],
+    "sector": ["Tech", "Tech", "Tech"],
+})
+
+merged = prices.merge(sectors, on="ticker")
+print(len(prices), "->", len(merged))  # 3 -> 4: AAPL rows got doubled
+
+# catch it before it happens: fail loudly instead of silently inflating rows
+try:
+    prices.merge(sectors, on="ticker", validate="many_to_one")
+except pd.errors.MergeError as e:
+    print("MergeError:", str(e)[:70])`,
+    trap: `Assuming a sudden row-count jump will always be obvious because the resulting number looks wrong. On a less dramatic duplication (say 1.001x instead of 4x) it's completely invisible without an explicit uniqueness check.`,
+    followUp: `Does drop_duplicates() on the reference table before merging always fix this safely? (Only if the duplicate rows are true duplicates with identical sector values. If two rows share a ticker but disagree on sector -- a genuine reassignment history -- drop_duplicates() just deletes information and silently keeps an arbitrary one, which still needs separate point-in-time handling, not a blanket row drop.)`,
+  },
 ];
