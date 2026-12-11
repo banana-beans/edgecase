@@ -4398,4 +4398,29 @@ print("a typical name's z-score, right order:", round(clip_then_z.iloc[0], 3))
 # order quietly compressed everyone else toward zero`,
     trap: `Assuming any order gives "basically the same result" since both winsorizing and z-scoring are meant to tame outliers in the same signal. They interact through a shared input, the std, in a specific direction -- only one order actually protects the std from the outlier it's trying to neutralize.`,
   },
+  {
+    id: "qr-features-20261211-rolling-zscore-ddof-short-window-nan",
+    module: "features",
+    title: "A rolling z-score's default sample standard deviation (ddof=1) is a wild, barely-estimated number on a window of just two or three observations -- min_periods controls when the feature starts, not whether that early value is numerically trustworthy",
+    difficulty: "core",
+    question: `You build a rolling 5-day z-score of a daily signal with rolling(5, min_periods=2).std(). The feature starts producing numbers as soon as 2 observations are available, but the very first couple of values swing wildly compared to later ones even though nothing unusual happened in the underlying data. Why, and what should you actually require before trusting an early rolling z-score value?`,
+    thinking: `pandas' default std uses ddof=1, the sample standard deviation, which divides by (n - 1) rather than n -- at n=1 that's division by zero (NaN), and at n=2 you're estimating a standard deviation from literally one degree of freedom, an estimate with enormous sampling variance even if the true underlying volatility is perfectly constant. min_periods=2 only controls the point at which the rolling window starts returning a non-NaN number at all; it says nothing about whether that number is a numerically trustworthy estimate of the window's true dispersion. A z-score built from a wildly noisy, barely-estimated std in the denominator inherits all of that noise and can look like an extreme signal purely from estimation error, not from any real change in the underlying series. The practical fix is to set min_periods well above the bare minimum needed to avoid NaN -- closer to the window size itself, or at minimum a fixed floor like 10+ observations -- before treating an early rolling std as something safe to divide by.`,
+    answer: `min_periods only controls when the rolling window stops returning NaN -- it doesn't make an early std estimate trustworthy. With ddof=1 (the default sample std), n=2 gives a standard deviation estimated from essentially no information, so a z-score built on it inherits huge estimation noise in its denominator and can swing wildly from pure sampling variance, not real volatility change. Set min_periods meaningfully higher than the bare NaN-avoiding minimum -- closer to the window size, or a fixed floor like 10+ observations -- before trusting an early rolling z-score.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+# a perfectly constant-volatility signal -- no real regime change anywhere
+signal = pd.Series(rng.normal(0, 1, 30))
+
+rolling_mean = signal.rolling(5, min_periods=2).mean()
+rolling_std = signal.rolling(5, min_periods=2).std()
+zscore = (signal - rolling_mean) / rolling_std
+
+print("std at each of the first 5 days:", rolling_std.head(5).round(3).tolist())
+print("z-score at each of the first 5 days:", zscore.head(5).round(3).tolist())
+# the first couple of std values are wild, noisy estimates from n=2 or n=3 --
+# NOT a sign that volatility actually changed`,
+    trap: `Treating min_periods=1 (or 2) as "safely avoiding NaN" and leaving it there. It avoids NaN, but doesn't avoid a denominator so noisy it can manufacture a spurious extreme z-score out of a perfectly ordinary, constant-volatility signal.`,
+  },
 ];

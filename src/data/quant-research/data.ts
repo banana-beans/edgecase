@@ -4333,4 +4333,39 @@ except pd.errors.MergeError as e:
     trap: `Assuming a sudden row-count jump will always be obvious because the resulting number looks wrong. On a less dramatic duplication (say 1.001x instead of 4x) it's completely invisible without an explicit uniqueness check.`,
     followUp: `Does drop_duplicates() on the reference table before merging always fix this safely? (Only if the duplicate rows are true duplicates with identical sector values. If two rows share a ticker but disagree on sector -- a genuine reassignment history -- drop_duplicates() just deletes information and silently keeps an arbitrary one, which still needs separate point-in-time handling, not a blanket row drop.)`,
   },
+  {
+    id: "qr-data-20261211-groupby-apply-group-keys",
+    module: "data",
+    title: "groupby()'s group_keys parameter decides whether apply() stacks an extra group-label index level onto your result -- and the wrong setting breaks a clean reset_index() back onto the original rows",
+    difficulty: "core",
+    question: `You write a feature pipeline that does panel.groupby("ticker").apply(my_func) and then calls .reset_index() expecting one row per (ticker, date) just like the input. Depending on what my_func returns, you sometimes end up with an extra "ticker" level stacked on top of the index you already have inside each group, and reset_index() produces a different, wrong-looking column layout. What's actually controlling this, and how do you make the output shape predictable?`,
+    thinking: `When apply() runs your function once per group, what it does with the return value depends partly on group_keys, a groupby() argument you may never have set explicitly and that defaults to True. With group_keys=True, pandas prepends the group's key as an extra outer index level whenever your function's return value doesn't already look like it was produced by a straightforward transform -- which is exactly the ambiguous case when my_func returns something re-indexed on dates that already existed per-group. The fix isn't to special-case reset_index() after the fact; it's to make the aggregation's shape unambiguous up front -- pass group_keys=False when you want the output's index to stay exactly as my_func produced it with no extra level, or switch to transform() when the output should already re-align one-to-one with the input rows, which never adds a group-key level at all.`,
+    answer: `By default, groupby(group_keys=True).apply() prepends the group's key as an extra outer index level whenever your function's return value isn't unambiguously a plain transform -- it depends on exactly what shape my_func returns, which is why sometimes it shows up and sometimes it doesn't. Pass group_keys=False to keep the index exactly as your function produced it, or use .transform() instead of .apply() when you want a guaranteed one-row-per-input-row result that never gets an extra index level at all.`,
+    python: `import pandas as pd
+
+panel = pd.DataFrame({
+    "ticker": ["AAPL", "AAPL", "MSFT", "MSFT"],
+    "date": pd.to_datetime(["2026-01-02", "2026-01-03"] * 2),
+    "price": [150.0, 151.0, 310.0, 308.0],
+}).set_index("date")
+
+def pct_from_first(group: pd.DataFrame) -> pd.Series:
+    return group["price"] / group["price"].iloc[0] - 1
+
+# default group_keys=True stacks "ticker" on top of the date index
+default_result = panel.groupby("ticker", group_keys=True).apply(pct_from_first)
+print(default_result.index.names)  # ['ticker', 'date']
+
+# group_keys=False keeps the index exactly as pct_from_first produced it
+flat_result = panel.groupby("ticker", group_keys=False).apply(pct_from_first)
+print(flat_result.index.names)  # ['date'] -- no extra level
+
+# transform() is the one-row-per-input-row tool: never adds a group-key level
+transform_result = panel.groupby("ticker")["price"].transform(
+    lambda s: s / s.iloc[0] - 1
+)
+print(transform_result.index.names)  # ['date']`,
+    trap: `Assuming the extra index level is a pandas version quirk or a bug in your function, and "fixing" it with a hardcoded .droplevel(0) that happens to work on today's pandas version but breaks the moment the function's return shape changes.`,
+    followUp: `If my_func returns a single scalar per group instead of a Series, does group_keys still matter? (No -- for a true reduction returning one value per group, apply()'s result is just indexed by the group keys directly; group_keys only affects the ambiguous case where the return value looks like it could be re-aligned to the original rows.)`,
+  },
 ];

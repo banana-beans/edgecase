@@ -4479,4 +4479,34 @@ print("Newey-West t-stat:", round(model.tvalues[0], 2))
     trap: `Assuming "autocorrelation is a time-series-specific concern that doesn't apply to IC testing" because IC itself isn't a price series. IC is just a time series like any other, and any time series with momentum in it needs the same standard-error correction, regardless of what the series represents economically.`,
     followUp: `How many lags should you use for a daily IC series? (A common rule of thumb is around n^(1/4), or a number validated against how long the IC series' own autocorrelation function takes to decay to roughly zero -- too few lags under-corrects, too many adds noise to the standard-error estimate itself.)`,
   },
+  {
+    id: "qr-stats-20261211-hit-rate-exact-zero-return-days",
+    module: "stats",
+    title: "A signal's hit rate depends on what you do with days the forward return is exactly zero -- counting them as a miss, or dropping them, can move the reported number without any change to the signal itself",
+    difficulty: "hard",
+    question: `You report your signal's hit rate as "percent of days the sign of the signal matched the sign of the next day's return." On a dataset with a meaningful number of exactly-zero return days (common with illiquid names, OTC pricing, or coarsely-rounded prices), two teammates compute the hit rate differently and get numbers that disagree by several percentage points even though neither made a coding mistake. What's the actual disagreement, and which convention should you pick?`,
+    thinking: `sign(0) is 0, which equals neither +1 nor -1, so a day with an exactly-zero forward return can never "match" a nonzero signal sign under a strict equality rule -- it's neither a correct call nor an incorrect directional call, it's a day with no direction to have called at all. One convention counts every zero-return day as a miss (treating "no match" as failure), silently penalizing the hit rate on an illiquid name purely for having flat days, which has nothing to do with the signal's actual directional skill. Another convention drops zero-return days from both the numerator and denominator entirely, measuring hit rate conditional on the market having actually moved, which is usually the more economically meaningful question since you can't profit from correctly "predicting" a day where nothing happened anyway. The right choice depends on what hit rate is meant to answer, but it has to be stated explicitly and applied consistently -- it's not a detail you can leave implicit and expect two people's numbers to agree.`,
+    answer: `sign(0) equals neither +1 nor -1, so a zero-return day structurally can't "match" any nonzero signal call -- it's a no-direction day, not a correct or incorrect one. Counting it as a miss penalizes hit rate purely for illiquidity or price rounding, unrelated to directional skill; dropping zero-return days from both numerator and denominator measures hit rate conditional on the market actually moving, usually the more economically meaningful number since there's nothing to profit from on a flat day. Pick one convention explicitly and state it -- it's not safe to leave implicit.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+signal_sign = rng.choice([-1, 1], size=500)
+
+# simulate an illiquid name: plenty of exactly-zero forward returns
+forward_return = rng.choice([-0.01, 0.0, 0.01], size=500, p=[0.3, 0.3, 0.4])
+correct_direction = np.sign(forward_return) == signal_sign
+
+# convention A: every zero-return day counts as a miss (denominator = all days)
+hit_rate_all_days = correct_direction.mean()
+
+# convention B: drop zero-return days from both numerator and denominator
+nonzero_mask = forward_return != 0
+hit_rate_nonzero_only = correct_direction[nonzero_mask].mean()
+
+print("hit rate counting zero-return days as misses:", round(hit_rate_all_days, 3))
+print("hit rate excluding zero-return days:         ", round(hit_rate_nonzero_only, 3))`,
+    trap: `Assuming the disagreement must be a bug in one teammate's code because "hit rate" sounds like an unambiguous quantity. It's a genuinely underspecified metric the moment zero-return days exist in meaningful numbers, and both computations can be completely correct implementations of two different definitions.`,
+    followUp: `Does this matter for a highly liquid large-cap universe? (Much less -- exact-zero daily returns are rare for liquid names, so the two conventions nearly coincide; the issue specifically shows up wherever flat days are common, illiquid names, coarse tick sizes, or low-frequency OTC pricing.)`,
+  },
 ];

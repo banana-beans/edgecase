@@ -4278,4 +4278,34 @@ print("weights after 60 days: ", current_weights.iloc[-1].round(3).to_dict())
 # no trade was ever made, yet the weights no longer match target at all`,
     trap: `Assuming "no new signal" means "no need to trade." Trading purely to correct price-drift-caused weight deviation is a real, distinct reason to trade that has nothing to do with the signal changing at all.`,
   },
+  {
+    id: "qr-portfolio-20261211-per-name-kelly-sizing-ignores-capital-budget",
+    module: "portfolio",
+    title: "Sizing each name independently by expected_return / variance tells you the ideal bet size for that name in isolation -- it says nothing about whether you actually have enough capital to run every name at its own ideal size at once",
+    difficulty: "core",
+    question: `For a single bet, optimal position size scales with expected_return / variance (the single-asset Kelly-style sizing formula). A junior researcher applies this formula name-by-name across a 50-stock book and sums the resulting dollar sizes, then is surprised the total comes out to 4x the fund's actual capital. What did the formula leave out, and how should sizing across many names actually work?`,
+    thinking: `The expected_return / variance formula answers a specific, narrower question: "if I could only size THIS ONE bet and nothing else mattered, how big should it be relative to my capital?" It says nothing about the fact that capital is a shared, finite resource across every name in the book, and it says nothing about how the names move together -- it implicitly treats each bet as if it were the only one you're making, when in reality you're choosing 50 sizes simultaneously under one combined capital and risk constraint. Summing 50 independently-ideal sizes double-, triple-, or quadruple-counts the same pool of capital as if you had 50 separate funds, when you actually have one. The correct framework scales every name's size jointly, normalizing the full vector of ideal sizes down to fit within the fund's actual capital and risk budget, using the full covariance matrix across names, not the simple per-name formula applied in isolation 50 separate times.`,
+    answer: `The per-name formula answers "how big should this ONE bet be if it were the only thing I was sizing" -- it assumes unlimited capital available to that single bet and ignores that every other name is drawing on the same shared pool. Summing 50 independently-ideal sizes treats the fund's capital as if it existed 50 separate times. Size across the whole book jointly: scale the full vector of per-name ideal sizes down to fit the fund's actual capital and risk budget, using the covariance matrix across names, not 50 separate single-asset calculations.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+n = 50
+expected_returns = rng.uniform(0.02, 0.08, n)  # annualized
+variances = rng.uniform(0.04, 0.09, n)  # each name's own return variance
+
+# WRONG: each name's "ideal" size computed in isolation, then summed
+per_name_ideal = expected_returns / variances
+total_ideal_fraction_of_capital = per_name_ideal.sum()
+print("sum of independently-ideal sizes (fraction of capital):",
+      round(total_ideal_fraction_of_capital, 2))  # wildly over 1.0
+
+# RIGHT (simplified): scale the whole vector down to fit a capital budget --
+# a real book would also account for cross-name covariance here, this just
+# shows the minimal fix of normalizing to the actual constraint
+capital_budget = 1.0  # 100% of fund capital, fully invested
+scaled_sizes = per_name_ideal / total_ideal_fraction_of_capital * capital_budget
+print("sum after scaling to fit the capital budget:",
+      round(scaled_sizes.sum(), 2))`,
+    trap: `"Fixing" the oversizing by uniformly scaling down the per-name formula's outputs and calling it done. That's the minimal correction for capital, but it still ignores covariance between names -- two correlated bets scaled down equally can still combine into much more risk than the formula's isolated, no-covariance assumption accounted for.`,
+  },
 ];

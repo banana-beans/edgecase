@@ -4266,4 +4266,35 @@ print("right (sqrt 12) annual:  ", round(right_annualized, 3))
 # relative to the correctly annualized number`,
     trap: `Assuming "annualized" is itself a well-defined, comparable endpoint regardless of which frequency the raw Sharpe came from. The annualization is only correct if the multiplier matches the frequency it's annualizing FROM, which has to be checked, not assumed, whenever comparing two external Sharpe numbers.`,
   },
+  {
+    id: "qr-analytics-20261211-avg-trade-pnl-vs-per-day-pnl-duration-mismatch",
+    module: "analytics",
+    title: "Average win and average loss computed per TRADE look identical for two strategies with very different holding periods -- but a strategy that holds winners much longer than losers has a different per-DAY P&L profile than the per-trade averages alone suggest",
+    difficulty: "hard",
+    question: `Two strategies report the same average winning trade (+$1,000) and the same average losing trade (-$1,000), so their per-trade profit factor and payoff ratio look identical. Strategy A holds both winners and losers for about 5 days on average. Strategy B holds winners for 15 days but cuts losers after just 2 days. Are these two strategies actually comparable on risk-adjusted performance, just from the trade-level stats alone?`,
+    thinking: `A per-trade average P&L number is silent about the TIME it took to earn or lose that money, and time is exactly what a day-by-day Sharpe or volatility calculation cares about. Strategy B's "+$1,000 over 15 days" implies a much gentler, lower daily P&L path to the same total gain than a hypothetical "+$1,000 over 5 days" would, while its "-$1,000 over 2 days" is a sharp, fast loss -- so B's actual day-to-day equity curve looks smoother on the way up and only briefly rough on the way down, a materially different risk profile than A's, which spends equal time earning and losing. Two strategies can have literally identical trade-level statistics -- same average win, same average loss, same win rate -- and still produce very different Sharpe ratios and drawdown shapes purely from how those P&L amounts are distributed over time, which per-trade statistics never capture because they collapse a whole holding period into one number.`,
+    answer: `No, not from trade-level averages alone -- those numbers are silent about how long each trade took to earn or lose that P&L, and a day-by-day performance measure like Sharpe is highly sensitive to exactly that. Strategy B's long, slow winners and short, fast losers imply a smoother daily P&L path on gains and a sharply concentrated path on losses, a very different risk profile from Strategy A's equal-duration trades, even with identical average win and average loss. Comparing the two properly requires looking at the day-by-day P&L or equity curve, not just per-trade summary statistics.`,
+    python: `import numpy as np
+
+# Strategy A: every trade (win or lose) spreads its P&L over 5 days evenly
+a_daily = np.concatenate([
+    np.full(5, 1000 / 5),   # a winning trade
+    np.full(5, -1000 / 5),  # a losing trade
+])
+
+# Strategy B: winners spread over 15 days, losers cut fast over 2 days
+b_daily = np.concatenate([
+    np.full(15, 1000 / 15),  # the same total win, spread much more slowly
+    np.full(2, -1000 / 2),   # the same total loss, realized much faster
+])
+
+def ann_sharpe(daily: np.ndarray) -> float:
+    return daily.mean() / daily.std(ddof=1) * np.sqrt(252)
+
+print("Strategy A per-day Sharpe (same duration wins/losses):", round(ann_sharpe(a_daily), 2))
+print("Strategy B per-day Sharpe (slow wins, fast losses):   ", round(ann_sharpe(b_daily), 2))
+# identical average win and average loss, very different realized Sharpe`,
+    trap: `Assuming "same average win, same average loss, same win rate" is enough to call two strategies equivalent in risk-adjusted terms. Those three numbers alone say nothing about the TIME dimension, and risk-adjusted return is fundamentally a per-unit-of-time measure.`,
+    followUp: `Does profit factor (gross wins / gross losses) at least capture this? (No -- profit factor is also duration-blind, since it just sums total dollars won and lost per trade; it would report the exact same number for both strategies here despite their very different day-by-day risk profiles.)`,
+  },
 ];

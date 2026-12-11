@@ -4237,4 +4237,32 @@ print("right (lagged entry) pnl:  ", right_pnl.round(4).tolist())`,
     trap: `Assuming this is already fixed by using shift(1) somewhere in the pipeline, without checking which specific price column the shift was applied to. A shift applied to the SIGNAL but not to the price used as entry, or vice versa, can still leave the entry price and the triggering bar's close pointing at the same day.`,
     followUp: `Does entering at tomorrow's open fully solve the problem, or is there a residual gap? (It removes the same-bar impossibility, but there's still a modeling choice about whether the open print itself is a realistic fill, especially for less liquid names where the open can be thin or stale relative to where a real order would actually clear.)`,
   },
+  {
+    id: "qr-backtest-20261211-sharpe-over-all-days-vs-active-days-only",
+    module: "backtest",
+    title: "A Sharpe ratio computed over EVERY calendar day in the backtest, including days the strategy was flat with exactly zero P&L, is a different number than one computed only over days the strategy actually had a position on -- and both get called 'the Sharpe ratio' without saying which",
+    difficulty: "warmup",
+    question: `Your signal is only in the market about 40% of trading days; the rest of the time it's flat with exactly zero daily P&L. You compute Sharpe = mean(daily P&L) / std(daily P&L) * sqrt(252) over the ENTIRE backtest period, including the flat days. A teammate computes it only over the days with a nonzero position. Why don't these numbers agree, and which one answers "is this strategy good"?`,
+    thinking: `Including the flat days adds a large block of exact zeros to both the mean and the std -- zeros pull the mean toward zero (diluting whatever edge exists on active days by averaging it against a bunch of literal non-events) and they also shrink the std, since a day with no variation at all contributes nothing to dispersion. Which direction wins depends on the data, so you can't even predict in advance whether the all-days Sharpe is higher or lower than the active-days-only Sharpe -- it's genuinely a different quantity, not just a scaled version of the same one. The all-days version answers "how did my actual capital's day-to-day equity curve behave," which is the number that matters for comparing against a benchmark or reporting account-level risk; the active-days-only version answers "how good is the signal when it actually fires," useful for isolating signal quality from how often it trades, but it's not the number you'd report as the strategy's realized risk-adjusted return.`,
+    answer: `Including flat zero-P&L days pulls the mean toward zero and shrinks the std at the same time, so the all-days Sharpe isn't simply a scaled version of the active-days-only Sharpe -- it can come out higher OR lower depending on the data, and conflating the two is comparing different quantities. The all-days Sharpe answers "how did my actual capital's equity curve behave," the number that matters for real account-level risk and benchmark comparison; the active-days-only Sharpe answers "how good is the signal when it fires," useful for isolating signal quality but not the strategy's realized risk-adjusted return.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+n = 1000
+in_market = rng.random(n) < 0.4  # active roughly 40% of days
+active_pnl = rng.normal(0.0008, 0.015, n)  # a real, modest edge when active
+
+daily_pnl = np.where(in_market, active_pnl, 0.0)
+
+def sharpe(pnl: np.ndarray) -> float:
+    return pnl.mean() / pnl.std(ddof=1) * np.sqrt(252)
+
+sharpe_all_days = sharpe(daily_pnl)
+sharpe_active_only = sharpe(daily_pnl[in_market])
+
+print("Sharpe over ALL days (including flat):", round(sharpe_all_days, 3))
+print("Sharpe over ACTIVE days only:          ", round(sharpe_active_only, 3))
+# these answer genuinely different questions, not the same number scaled`,
+    trap: `Reporting whichever of the two numbers happens to be higher without specifying which convention was used. A reader comparing it against another strategy's reported Sharpe has no way to tell the two conventions apart from the number alone.`,
+  },
 ];

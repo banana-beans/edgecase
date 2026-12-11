@@ -4306,4 +4306,39 @@ print("full point-in-time universe mean:", round(full_universe_mean, 6))
     trap: `Thinking this only matters for strategies that explicitly reference index membership. Any "build my universe from today's list of tickers I still have clean data for" shortcut has the identical bias, even for a strategy that never mentions index membership at all.`,
     followUp: `Does survivorship bias shrink if you only trade large, liquid, currently-well-known names? (It narrows, but rarely eliminates, the bias -- a megacap-only universe still drops names that WERE megacap and later collapsed, like a financial-crisis-era bank, so point-in-time membership still matters even inside a segment that seems to obviously survive.)`,
   },
+  {
+    id: "qr-cleaning-20261211-reverse-split-plus-ticker-change-same-day",
+    module: "cleaning",
+    title: "A reverse split and a ticker symbol change landing on the same effective date are two separate corporate actions bundled together -- handling them as one event, or in the wrong order, silently corrupts the price history",
+    difficulty: "hard",
+    question: `A company executes a 1-for-20 reverse split and changes its ticker symbol from "XYZA" to "XYZ" on the same effective date, which is common when a company exits bankruptcy or does a major restructuring. Your pipeline applies the split-adjustment factor keyed by ticker, then looks up "XYZA" going forward and finds nothing. What went wrong in the pipeline's assumptions, and how should a same-day combined event actually be handled?`,
+    thinking: `Your pipeline implicitly assumed each historical row has exactly one stable identifier that corporate actions get applied against, but here two independent things changed on the same date: the share count (the reverse split, needing a retroactive price/volume adjustment) and the symbol used to look the stock up at all (the rename, needing a new identifier mapped onto the same underlying security). Applying the split factor keyed by the old ticker works fine for history up to and including the effective date, but any code that continues querying "XYZA" going forward is querying an identifier that no longer resolves to anything, even though the underlying company and its adjusted price history are both completely intact under the new symbol. The right model treats identifier continuity and price continuity as two separate pieces of state: a permanent, ticker-independent security ID carries the adjusted price history across the rename, while a separate ticker-to-security-ID mapping table, versioned by effective date, tells you which symbol to query at any point in time.`,
+    answer: `Two independent things happened on the same date -- a share-count change (needing a retroactive price/volume adjustment) and an identifier change (needing a new ticker mapped onto the same security) -- and treating them as one bundled event, or applying the split without updating the identifier mapping, leaves code that queries the old ticker finding nothing even though the adjusted history is intact. Use a permanent, ticker-independent security ID to carry price continuity across the rename, and a separate ticker-to-security-ID mapping table versioned by effective date to resolve which symbol is valid for querying at any point in time.`,
+    python: `import pandas as pd
+
+# permanent security ID survives the rename; ticker does not
+prices = pd.DataFrame({
+    "security_id": ["SEC_042"] * 4,
+    "date": pd.to_datetime(["2026-01-02", "2026-01-05", "2026-01-06", "2026-01-07"]),
+    "raw_close": [0.40, 0.42, 8.60, 8.55],  # split-adjusted on and after 1/6
+})
+
+# the ticker-to-security-ID mapping changes effective the split date --
+# it is its own small time series, not a field on the price row
+ticker_map = pd.DataFrame({
+    "security_id": ["SEC_042", "SEC_042"],
+    "ticker": ["XYZA", "XYZ"],
+    "effective_from": pd.to_datetime(["2020-01-01", "2026-01-06"]),
+})
+
+def ticker_as_of(security_id: str, as_of: pd.Timestamp) -> str:
+    rows = ticker_map[ticker_map["security_id"] == security_id]
+    valid = rows[rows["effective_from"] <= as_of].sort_values("effective_from")
+    return valid.iloc[-1]["ticker"]
+
+print(ticker_as_of("SEC_042", pd.Timestamp("2026-01-05")))  # XYZA
+print(ticker_as_of("SEC_042", pd.Timestamp("2026-01-07")))  # XYZ`,
+    trap: `Trying to fix this by treating the rename as "just another alias" and silently forward-mapping any lookup of "XYZA" to the new ticker forever. That works for a simple rename but breaks the moment a ticker gets RECYCLED to a totally unrelated company later -- the mapping needs an effective date range, not a permanent one-way alias.`,
+    followUp: `What if the two events happen a few days apart instead of the same day? (The same two-piece model still works -- the split-adjustment factor's effective date and the ticker mapping's effective date just don't have to match; keeping them as independent, separately-dated pieces of state is exactly what makes same-day and different-day cases both handled by the same logic.)`,
+  },
 ];

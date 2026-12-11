@@ -4419,4 +4419,37 @@ print(revenue_known_on(fundamentals, pd.Timestamp("2026-03-01")))  # 465,000,000
     trap: `Assuming a restated number is simply "more accurate" and therefore safe to use everywhere. It's more accurate about the true state of the world, but using it for a historical date substitutes information the market couldn't have had, which is exactly the bias a PIT discipline exists to prevent.`,
     followUp: `If a vendor only exposes the current, already-restated field and no as-first-reported history, is there a workaround? (Only a partial one -- flag quarters with a known history of restatement as higher-risk for this bias, or source an as-first-reported feed from a different vendor for those names; there's no way to reconstruct the original number purely from a field that's already been overwritten.)`,
   },
+  {
+    id: "qr-pit-20261211-halted-price-backfilled-after-resolution",
+    module: "pit",
+    title: "A halted stock's quote gets backfilled into the point-in-time feed only once the halt resolves hours later -- the timestamp says the halt moment, but the data wasn't actually knowable until the resolution",
+    difficulty: "warmup",
+    question: `A stock halts at 10:15am pending news and resumes trading at 1:40pm. When your vendor's feed later shows the 10:15am row, it's annotated "halted," and that halt flag appears correctly keyed to the 10:15am timestamp. Is it safe to use that 10:15am row as of 10:15am in a point-in-time backtest, assuming the timestamp itself is accurate?`,
+    thinking: `The row's timestamp being accurate and the row's content being knowable at that timestamp are two different claims, and this is a case where they come apart: at 10:15am, in real time, nobody -- including your own system -- had that row looking the way it does now, because the halt annotation and the final state of that row typically only get written into the feed once the exchange resolves the halt and the vendor's downstream pipeline finishes processing it, sometimes hours later. If your pipeline joins on "timestamp <= as_of" without separately tracking when each row was actually finalized or became available (its own arrival or publish time, not its event timestamp), it quietly lets information that only existed at 1:40pm leak into a decision dated 10:15am. The same discipline you'd apply to a restated fundamentals row -- use the as-of-then record, not the final, fully-resolved one -- applies here even though both rows involve nothing more exotic than a single intraday price quote.`,
+    answer: `No, not automatically -- the row's event timestamp (10:15am) and when that row's final content actually became available are two different things, and the halt annotation typically isn't finalized until the halt resolves, sometimes hours later. Joining purely on "timestamp <= as_of" without also tracking each row's own publish or arrival time can leak information that only existed at 1:40pm into a backtest decision dated 10:15am. Use the row's actual availability timestamp, not its event timestamp, as the point-in-time cutoff, the same discipline applied to any other data that gets finalized later than its own event date.`,
+    python: `import pandas as pd
+
+quotes = pd.DataFrame({
+    "event_time": pd.to_datetime([
+        "2026-02-10 10:15:00",  # the halt begins
+        "2026-02-10 13:40:00",  # the halt resolves and the row is finalized
+    ]),
+    # the row's CONTENT (including the halt flag) isn't actually finalized
+    # in the feed until the vendor processes the resolution
+    "available_time": pd.to_datetime([
+        "2026-02-10 13:41:00",
+        "2026-02-10 13:41:00",
+    ]),
+    "price": [42.10, 39.75],
+    "halted": [True, False],
+})
+
+def known_as_of(df: pd.DataFrame, as_of: pd.Timestamp) -> pd.DataFrame:
+    # gate on AVAILABLE time, not event time -- this is the PIT-correct filter
+    return df[df["available_time"] <= as_of]
+
+print(len(known_as_of(quotes, pd.Timestamp("2026-02-10 11:00:00"))))  # 0 -- nothing knowable yet
+print(len(known_as_of(quotes, pd.Timestamp("2026-02-10 14:00:00"))))  # 2 -- both rows now known`,
+    trap: `Assuming this bias is negligible because it only affects a few minutes or hours around the halt. For a strategy that trades on short horizons around news events, exactly those few hours are often the highest-signal window -- the leak is smallest in duration but largest in importance for precisely the trades where it matters most.`,
+  },
 ];

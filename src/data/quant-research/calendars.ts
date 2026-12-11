@@ -4101,4 +4101,37 @@ print(open_aware - close_aware)  # correctly nets out the DST hour that was skip
     trap: `Patching this by special-casing "add or subtract one hour on DST transition dates." That requires maintaining your own DST transition calendar by hand and gets the sign wrong half the time (spring-forward vs fall-back); tz-aware arithmetic handles both directions automatically from the IANA timezone database.`,
     followUp: `Does this affect a feature computed purely from trading-day counts, like "held for 3 trading days"? (No -- a trading-day count isn't affected by how many literal hours a session spanned. Only elapsed-REAL-TIME features, like funding-rate accrual or theta decay by calendar time, need tz-aware real-time subtraction.)`,
   },
+  {
+    id: "qr-calendars-20261211-futures-overnight-session-trade-date",
+    module: "calendars",
+    title: "A futures trade printed at 11pm Sunday on an electronic overnight session belongs to Monday's trading day, not the calendar date stamped on the raw timestamp -- the exchange's own session boundary decides, not midnight",
+    difficulty: "warmup",
+    question: `You're building daily bars for a futures contract from raw tick data. Electronic trading starts Sunday evening and runs nearly continuously through Friday afternoon. If you bucket ticks into trading days using the raw timestamp's calendar date, what goes wrong, and how should trade date actually be assigned?`,
+    thinking: `A calendar date boundary at midnight has nothing to do with how a futures exchange defines a trading day -- an overnight electronic session opens in the evening and runs into the next calendar date, so a tick printed at 11pm Sunday is economically part of MONDAY's session, the first session of the week, even though its raw timestamp's calendar date still reads Sunday. Bucketing by raw calendar date either creates a near-empty "Sunday" bar with just a few evening ticks, or worse, silently merges that evening's price discovery into whatever you call Sunday instead of into the Monday session it actually belongs to economically. The fix is to shift the trade-date assignment by the exchange's own session-start boundary (e.g. anything at or after 6pm rolls to the next calendar date) before bucketing, so "trade date" means "which session" rather than "which midnight-to-midnight calendar day."`,
+    answer: `Midnight is not the futures exchange's session boundary -- an overnight electronic session opens Sunday evening, and the tick at 11pm Sunday economically belongs to Monday's session, the first trading day of the week. Bucketing by raw calendar date creates a spurious near-empty "Sunday" bucket and misattributes that evening's price discovery to the wrong day. Assign trade date by the exchange's actual session boundary (roll anything at or after the session-start hour forward to the next calendar date) instead of the raw timestamp's calendar date.`,
+    python: `import pandas as pd
+
+ticks = pd.DataFrame({
+    "timestamp": pd.to_datetime([
+        "2026-01-04 23:00:00",  # Sunday 11pm -- the week's first session starts here
+        "2026-01-05 09:30:00",  # Monday daytime, same session
+        "2026-01-05 23:30:00",  # Monday 11:30pm -- the NEXT session already started
+    ]),
+    "price": [100.0, 100.5, 101.0],
+})
+
+# WRONG: raw calendar date splits the Sunday-evening tick into its own
+# near-empty "Sunday" bucket instead of Monday's session
+wrong_trade_date = ticks["timestamp"].dt.date
+
+# RIGHT: the session boundary is 6pm -- anything at or after 6pm belongs
+# to the NEXT calendar date's session
+session_start_hour = 18
+rolls_forward = (ticks["timestamp"].dt.hour >= session_start_hour).astype(int)
+right_trade_date = (ticks["timestamp"] + pd.to_timedelta(rolls_forward, unit="D")).dt.date
+
+print("raw calendar date:  ", wrong_trade_date.tolist())
+print("session trade date: ", right_trade_date.tolist())`,
+    trap: `Assuming this only matters for the week's very first session. Every single evening of the week has the same boundary issue -- any tick after the session-start hour belongs to the NEXT calendar date's session, not the one its raw timestamp reads.`,
+  },
 ];
