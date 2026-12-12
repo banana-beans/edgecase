@@ -4423,4 +4423,38 @@ print("z-score at each of the first 5 days:", zscore.head(5).round(3).tolist())
 # NOT a sign that volatility actually changed`,
     trap: `Treating min_periods=1 (or 2) as "safely avoiding NaN" and leaving it there. It avoids NaN, but doesn't avoid a denominator so noisy it can manufacture a spurious extreme z-score out of a perfectly ordinary, constant-volatility signal.`,
   },
+  {
+    id: "qr-features-20261212-target-encoding-leakage-without-oof",
+    module: "features",
+    title: "Encoding a categorical feature by its own group's average forward return leaks the label into the feature unless computed strictly out-of-sample and excluding the row itself",
+    difficulty: "core",
+    question: `You want a "sector momentum" feature: each stock's sector's average forward 1-day return, over other stocks in that sector. You write df.groupby(['date', 'sector'])['fwd_ret'].transform('mean'). What's wrong with using transform('mean') directly on the same-day fwd_ret column this way, and how do you fix it?`,
+    thinking: `transform('mean') computes the mean of fwd_ret across the WHOLE group -- including the row itself -- for the exact same day whose forward return you're trying to predict. That's not a feature, it's literally averaging in a scaled copy of the label you're about to feed a model as if it were an independent predictor: pure target leakage, and the kind that's easy to miss because the code looks like ordinary, clean, vectorized pandas. What you actually wanted was a feature usable BEFORE the forward return is known: a TRAILING average of peers' forward returns, built only from information available as of the current day, which means shifting by at least one period before aggregating. And even then, each stock's own historical return should typically be excluded from its own sector's peer average -- otherwise the feature is partly "what did I do, restated" rather than purely "what did everyone else do" -- which needs a leave-one-out computation (group sum minus self, divided by group count minus one), not a plain group mean.`,
+    answer: `transform('mean') here averages in the very same-day fwd_ret value you're trying to predict for every stock in the group -- that's leakage, not a feature. The fix has two parts: shift the panel by at least one period so the feature only uses information available before the row it's predicting, and exclude each stock's own return from its sector's peer average using a leave-one-out computation (group sum minus self, divided by group count minus one), so the feature reflects what OTHER stocks did, not a restated version of the label.`,
+    python: `import pandas as pd
+
+df = pd.DataFrame({
+    "date": [1, 1, 1, 2, 2, 2],
+    "sector": ["tech", "tech", "energy", "tech", "tech", "energy"],
+    "stock": ["A", "B", "C", "A", "B", "C"],
+    "fwd_ret": [0.02, -0.01, 0.03, 0.01, 0.00, -0.02],
+})
+
+# LEAKY: averages in the row's own same-day label
+leaky = df.groupby(["date", "sector"])["fwd_ret"].transform("mean")
+
+# FIX, step 1: shift so each day only sees the PRIOR day's realized returns
+df = df.sort_values(["stock", "date"])
+df["past_ret"] = df.groupby("stock")["fwd_ret"].shift(1)
+
+# FIX, step 2: leave-one-out sector mean of past_ret (exclude the stock's own value)
+grp = df.groupby(["date", "sector"])["past_ret"]
+grp_sum = grp.transform("sum")
+grp_count = grp.transform("count")
+df["sector_momentum"] = (grp_sum - df["past_ret"]) / (grp_count - 1)
+
+print(df[["date", "sector", "stock", "fwd_ret", "sector_momentum"]])`,
+    trap: `transform('mean') on the current day's own label column looks like idiomatic, fast pandas and will silently produce an unrealistically strong backtest, since the feature is partially a copy of the answer.`,
+    followUp: `Does rolling().mean() on a resampled per-sector panel avoid this automatically? (Only partly -- you'd still need to shift by at least one period before the rolling window, and you'd still need the leave-one-out exclusion handled separately, since a plain rolling mean over a sector-level series doesn't know to exclude any individual stock's own contribution.)`,
+  },
 ];

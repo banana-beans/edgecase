@@ -4308,4 +4308,36 @@ print("sum after scaling to fit the capital budget:",
       round(scaled_sizes.sum(), 2))`,
     trap: `"Fixing" the oversizing by uniformly scaling down the per-name formula's outputs and calling it done. That's the minimal correction for capital, but it still ignores covariance between names -- two correlated bets scaled down equally can still combine into much more risk than the formula's isolated, no-covariance assumption accounted for.`,
   },
+  {
+    id: "qr-portfolio-20261212-risk-parity-vs-inverse-vol-correlation",
+    module: "portfolio",
+    title: "Inverse-volatility weighting equalizes each asset's standalone risk, not its contribution to portfolio risk -- true risk parity needs the correlation matrix",
+    difficulty: "warmup",
+    question: `You build a "risk parity" book by weighting each asset inversely to its own volatility (w_i proportional to 1/sigma_i), reasoning this gives every asset equal risk. Two of your three assets have equal volatility and are highly correlated with each other; the third has the same volatility but is nearly uncorrelated with the other two. Does inverse-vol weighting actually give all three assets an equal contribution to total portfolio risk?`,
+    thinking: `Inverse-vol weighting only equalizes each asset's STANDALONE variance scaled by its own weight -- it's computed entirely from the diagonal of the covariance matrix and is blind to how an asset's risk interacts with everything else in the book. An asset's true marginal contribution to PORTFOLIO risk is its weight times its covariance with the whole portfolio, not just its weight times its own variance -- so an asset that's highly correlated with another large position is contributing MORE to total risk than its standalone volatility alone implies, because the rest of the book isn't diversifying its risk away the way it would for an uncorrelated asset. In this setup, the two correlated same-vol assets will each end up contributing more to total portfolio risk than the third, less-correlated asset, even though the 1/sigma rule gave all three identical-looking weights by that one measure. Genuine equal-risk-contribution (ERC) weighting has to be solved so that each asset's weight times its marginal contribution to variance comes out equal across assets, which is a function of the FULL covariance matrix, not just its diagonal.`,
+    answer: `No. Inverse-vol weighting only equalizes standalone volatility scaled by weight and ignores correlation entirely. An asset's true contribution to portfolio risk is its weight times its covariance with the whole portfolio, so the two correlated assets each end up contributing more to total risk than the less-correlated third asset, because the uncorrelated asset's risk gets diversified away while the correlated pair's doesn't. Genuine equal-risk-contribution (ERC) weighting has to be solved from the full covariance matrix, not approximated from each asset's own variance alone.`,
+    python: `import numpy as np
+
+sigma = np.array([0.20, 0.20, 0.20])  # identical standalone vols
+corr = np.array([
+    [1.0, 0.8, 0.1],
+    [0.8, 1.0, 0.1],
+    [0.1, 0.1, 1.0],
+])
+cov = np.outer(sigma, sigma) * corr
+
+# inverse-vol weights -- blind to correlation, identical here since vols are equal
+w_inv_vol = (1 / sigma) / (1 / sigma).sum()
+
+portfolio_var = w_inv_vol @ cov @ w_inv_vol
+marginal_contrib = cov @ w_inv_vol          # d(portfolio variance) / d(w_i)
+risk_contrib = w_inv_vol * marginal_contrib / portfolio_var  # share of total risk
+
+print("inverse-vol weights:   ", np.round(w_inv_vol, 3))
+print("share of total risk:   ", np.round(risk_contrib, 3))
+# the two correlated assets (0, 1) carry a visibly larger risk share
+# than the uncorrelated asset (2), despite identical weights and vols`,
+    trap: `Assuming 1/vol weighting IS risk parity, since the name is often used loosely that way in practice -- the two coincide only in the special case where every pairwise correlation across the book is identical.`,
+    followUp: `When do inverse-vol weights happen to equal true ERC weights? (Only when every pairwise correlation is the same across every asset pair -- a single-factor equicorrelation structure -- which collapses the covariance matrix's off-diagonal information into something that no longer distinguishes any asset from any other.)`,
+  },
 ];

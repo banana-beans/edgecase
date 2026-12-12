@@ -4265,4 +4265,30 @@ print("Sharpe over ACTIVE days only:          ", round(sharpe_active_only, 3))
 # these answer genuinely different questions, not the same number scaled`,
     trap: `Reporting whichever of the two numbers happens to be higher without specifying which convention was used. A reader comparing it against another strategy's reported Sharpe has no way to tell the two conventions apart from the number alone.`,
   },
+  {
+    id: "qr-backtest-20261212-linear-impact-vs-sqrt-impact-cost-model",
+    module: "backtest",
+    title: "Modeling market-impact cost as linear in trade size understates large trades and overstates small ones relative to the square-root law practitioners actually calibrate to",
+    difficulty: "hard",
+    question: `Your backtest charges transaction cost as cost = k * shares_traded, a flat per-share cost. A teammate says this systematically misprices your largest and smallest trades. What's the more realistic functional form, and why does getting it wrong change which trades the backtest thinks are worth taking?`,
+    thinking: `A linear-in-size cost model implies the market absorbs any order at the same per-share cost regardless of how large it is relative to the stock's own liquidity, which can't be right -- a trade that's a large fraction of a name's average daily volume (ADV) genuinely moves the price against you more per share than a trade that's a tiny fraction of ADV. The widely-calibrated alternative, the square-root law of market impact, models cost per share as roughly proportional to the square root of (trade_size / ADV), not linear in size and not flat -- impact grows with size, but sublinearly, since a large order worked through the day finds more liquidity than its raw size alone suggests. Getting the functional form wrong doesn't just shift every cost by a constant, it changes the SHAPE of the cost curve: a flat linear model understates the true cost of your biggest trades relative to ADV (making the backtest overconfident about trading in size) and can overstate the cost of your smallest trades (making it avoid cheap, small trades it should actually be willing to take).`,
+    answer: `A flat linear cost model ignores a trade's size relative to the stock's own liquidity, which real market impact is highly sensitive to. The standard practitioner model is the square-root law: cost per share roughly proportional to sqrt(trade_size / ADV), growing sublinearly with size. Linear costs understate the true cost of your largest trades relative to ADV, making the backtest overconfident about trading in size, and can overstate costs on your smallest trades, making it avoid cheap trades it should actually take.`,
+    python: `import numpy as np
+
+adv = 1_000_000  # average daily volume, shares
+trade_sizes = np.array([1_000, 10_000, 100_000, 400_000])  # shares per trade
+k_linear = 0.0005      # flat cost per share, dollars
+k_sqrt = 0.02          # calibrated sqrt-law coefficient, dollars per share
+
+linear_cost_per_share = np.full_like(trade_sizes, k_linear, dtype=float)
+sqrt_cost_per_share = k_sqrt * np.sqrt(trade_sizes / adv)
+
+print("trade size as % of ADV:   ", np.round(100 * trade_sizes / adv, 2))
+print("linear cost per share ($):", np.round(linear_cost_per_share, 5))
+print("sqrt-law cost per share ($):", np.round(sqrt_cost_per_share, 5))
+# at 1% of ADV the two models roughly agree; at 40% of ADV the sqrt-law
+# cost is far higher per share -- the linear model badly understates it`,
+    trap: `Assuming a constant per-share commission-style charge is a reasonable stand-in for market impact just because it's the simplest thing to code into a vectorized backtest.`,
+    followUp: `How would you calibrate k and the exponent from real fill data? (Regress realized slippage -- fill price versus arrival price -- against trade_size / ADV in log-log space; the slope estimates the exponent, the intercept estimates k, and you can test whether 0.5 is actually the right exponent for your own execution style instead of assuming it.)`,
+  },
 ];

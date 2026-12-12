@@ -4134,4 +4134,33 @@ print("raw calendar date:  ", wrong_trade_date.tolist())
 print("session trade date: ", right_trade_date.tolist())`,
     trap: `Assuming this only matters for the week's very first session. Every single evening of the week has the same boundary issue -- any tick after the session-start hour belongs to the NEXT calendar date's session, not the one its raw timestamp reads.`,
   },
+  {
+    id: "qr-calendars-20261212-tz-localize-vs-tz-convert",
+    module: "calendars",
+    title: "tz_localize relabels a naive timestamp as if it already carries a timezone; tz_convert requires an already tz-aware series and actually shifts the clock",
+    difficulty: "core",
+    question: `A vendor's timestamp column is naive datetime64 (no tz attached) but documented as already being US/Eastern wall-clock time, not UTC. You want it converted to UTC. Calling .dt.tz_convert('UTC') on it directly fails. Why, and what's the correct two-step fix?`,
+    thinking: `tz_convert's whole job is to shift an ALREADY tz-aware series' clock to a different zone -- it needs to know the current zone to compute the offset, so calling it on naive data raises, because pandas has no idea what zone the raw numbers represent in the first place. tz_localize does the opposite job: it attaches a timezone LABEL to naive numbers without touching the underlying clock values at all -- it's answering "these numbers you already have, call them this zone," nothing more. So the fix is tz_localize('America/New_York') first, which correctly labels the existing wall-clock numbers as Eastern time (and forces you to resolve the DST-ambiguous-hour question while you're at it), THEN tz_convert('UTC'), which now has an aware series to actually shift. Doing it backwards -- localizing straight to UTC -- falsely claims the raw numbers were already UTC wall-clock time, silently shifting every single timestamp by the UTC offset (4 or 5 hours, depending on DST) in the wrong direction.`,
+    answer: `tz_localize attaches a timezone label to naive data without moving the clock. tz_convert requires an already tz-aware series and actually shifts it to a new zone -- that's why calling tz_convert on naive data raises. Since the vendor data is naive Eastern time, the fix is .dt.tz_localize('America/New_York') first to correctly label it, then .dt.tz_convert('UTC') to shift to UTC. Localizing straight to UTC instead would falsely treat the raw numbers as already being UTC wall-clock time, shifting every timestamp by 4-5 hours.`,
+    python: `import pandas as pd
+
+# vendor data: naive, but documented as Eastern wall-clock time
+naive_ts = pd.Series(pd.to_datetime(["2026-03-08 09:30:00", "2026-11-01 09:30:00"]))
+
+# step 1: label the existing numbers as Eastern -- clock values unchanged.
+# ambiguous='infer' resolves the one fall-back hour that repeats during DST;
+# nonexistent='shift_forward' handles the one spring-forward hour that never happened
+eastern = naive_ts.dt.tz_localize(
+    "America/New_York", ambiguous="infer", nonexistent="shift_forward"
+)
+print(eastern.tolist())
+# clock values look identical to naive_ts, just now carrying a tz offset
+
+# step 2: NOW shift the clock to UTC -- this is the step that actually moves time
+utc = eastern.dt.tz_convert("UTC")
+print(utc.tolist())
+# each value is 4 or 5 hours ahead of the Eastern original, depending on DST`,
+    trap: `Calling .dt.tz_localize('UTC') directly on naive data that's actually Eastern time, because tz_localize doesn't raise the way tz_convert does -- it will happily "succeed" while silently mislabeling every timestamp.`,
+    followUp: `What happens on the one day a year this column crosses a DST transition, where the same wall-clock hour occurs twice during fall-back? (tz_localize raises AmbiguousTimeError unless you pass ambiguous= explicitly -- 'infer' uses the data's own ordering to resolve which occurrence is which, or you pass a boolean array if you know the UTC offset independently.)`,
+  },
 ];

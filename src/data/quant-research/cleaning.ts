@@ -4341,4 +4341,35 @@ print(ticker_as_of("SEC_042", pd.Timestamp("2026-01-07")))  # XYZ`,
     trap: `Trying to fix this by treating the rename as "just another alias" and silently forward-mapping any lookup of "XYZA" to the new ticker forever. That works for a simple rename but breaks the moment a ticker gets RECYCLED to a totally unrelated company later -- the mapping needs an effective date range, not a permanent one-way alias.`,
     followUp: `What if the two events happen a few days apart instead of the same day? (The same two-piece model still works -- the split-adjustment factor's effective date and the ticker mapping's effective date just don't have to match; keeping them as independent, separately-dated pieces of state is exactly what makes same-day and different-day cases both handled by the same logic.)`,
   },
+  {
+    id: "qr-cleaning-20261212-split-adjusted-price-raw-volume-mismatch",
+    module: "cleaning",
+    title: "A split-adjustment factor applied to price but never inversely applied to historical volume breaks any dollar-volume universe filter computed over history",
+    difficulty: "hard",
+    question: `Your universe filter requires 60-day average dollar volume (price times share volume) above $5M, computed once over full history. A stock did a 4-for-1 split 18 months ago. Your price history is correctly split-adjusted (divided by 4 going backward), but historical share volume was never adjusted (it should be multiplied by 4 going backward, and wasn't). What does this do to the dollar-volume filter around the split date, and why does the error not just cancel out?`,
+    thinking: `A split is supposed to leave dollar volume invariant: going backward in time, price divides by the split factor k and share count (and volume) multiplies by k, because the same dollar amount of trading now took k times as many shares pre-split-equivalent. Dollar volume = price * volume, so if both legs get their correct inverse adjustment, the k and 1/k cancel and the dollar figure is unchanged, exactly as it should be -- a $100 trade is $100 whether it took 1 share or 4. If you only adjust price (divide by k) and leave volume as the original raw number, you've divided the dollar-volume PRODUCT by k with nothing left to cancel it, so every pre-split day's computed dollar volume is understated by a factor of k. For a name that was genuinely liquid before the split, this can push its historical dollar volume below your $5M cutoff purely from the bug, silently and systematically excluding real trading days from the universe for a reason that has nothing to do with actual liquidity.`,
+    answer: `Dollar volume is supposed to be split-invariant because price divides and volume multiplies by the same factor going backward -- when only price gets adjusted, the product is left divided by the split factor with nothing to cancel it, so every pre-split day's dollar volume is understated by exactly that factor. A previously-liquid name can get wrongly excluded from the historical universe purely from this bug. The fix: always compute dollar volume from a matched pair -- either both raw (unadjusted) price and raw volume, or both correctly split-adjusted -- never one adjusted and the other not.`,
+    python: `import pandas as pd
+
+dates = pd.date_range("2025-01-01", periods=6, freq="D")
+# raw pre-split numbers: true dollar volume should be roughly flat
+raw_price = pd.Series([40, 40, 40, 10, 10, 10], index=dates, dtype=float)
+raw_volume = pd.Series([250_000] * 3 + [1_000_000] * 3, index=dates, dtype=float)
+# split happens between day 3 and day 4: price /4, volume should be *4 (already is, in raw data)
+
+true_dollar_volume = raw_price * raw_volume
+print("true dollar volume (raw*raw):      ", true_dollar_volume.tolist())
+# roughly flat at 10,000,000 -- correct, split-invariant
+
+# BUG: adjust price for the split, but forget to adjust historical volume
+split_factor = 4
+adjusted_price = raw_price.copy()
+adjusted_price.iloc[:3] /= split_factor  # pre-split prices divided down
+buggy_dollar_volume = adjusted_price * raw_volume  # volume left un-adjusted
+
+print("buggy dollar volume (adj price * raw volume):", buggy_dollar_volume.tolist())
+# pre-split days understated by a factor of 4 -- could wrongly fail a $5M filter`,
+    trap: `Trusting a split-adjusted price column by itself for any dollar-notional calculation, without checking that the volume (or shares outstanding) series it's being multiplied against carries the matching inverse adjustment.`,
+    followUp: `Does this same mismatch affect a shares-outstanding-based market cap calculation? (Yes, identically -- if price is split-adjusted downward but shares outstanding is left at its raw historical value instead of being adjusted upward by the same factor, market cap comes out understated by exactly the split factor for every pre-split day.)`,
+  },
 ];

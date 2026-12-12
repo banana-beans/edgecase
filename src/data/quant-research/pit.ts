@@ -4452,4 +4452,45 @@ print(len(known_as_of(quotes, pd.Timestamp("2026-02-10 11:00:00"))))  # 0 -- not
 print(len(known_as_of(quotes, pd.Timestamp("2026-02-10 14:00:00"))))  # 2 -- both rows now known`,
     trap: `Assuming this bias is negligible because it only affects a few minutes or hours around the halt. For a strategy that trades on short horizons around news events, exactly those few hours are often the highest-signal window -- the leak is smallest in duration but largest in importance for precisely the trades where it matters most.`,
   },
+  {
+    id: "qr-pit-20261212-merge-asof-allow-exact-matches-same-timestamp",
+    module: "pit",
+    title: "merge_asof's allow_exact_matches=True default lets a feature timestamped exactly equal to the label time join in -- correct only if that tie genuinely means knowable-by-then",
+    difficulty: "core",
+    question: `You join a feature table (timestamped by publication time) to a label table (timestamped by decision time) using merge_asof with direction='backward'. On days both timestamps are identical down to the recorded resolution, the row joins successfully. Is that a lookahead bug?`,
+    thinking: `merge_asof's default, allow_exact_matches=True, treats an exact timestamp tie as a valid backward match -- which is exactly correct when an equal timestamp genuinely means "this feature is knowable at or before this instant," like a feature computed off the same market close used for an end-of-day decision. But if your timestamps are truncated to a coarser resolution than the real event ordering (second- or minute-level stamps standing in for an underlying process where sub-second sequence actually matters), an exact match can silently admit a feature that was, in true wall-clock time, computed a fraction of a second AFTER the decision instant it's being matched to -- the tie looks safe but is really hiding an ordering you can't see. Whether this is a bug isn't something pandas can tell you; it depends entirely on what an exact timestamp tie means for your specific data's timestamp semantics, which you have to establish before trusting the default.`,
+    answer: `Not automatically -- it depends on what an exact timestamp tie actually represents in your data. If an equal timestamp genuinely means the feature was knowable at or before that instant, allow_exact_matches=True (the default) is correct. But if your timestamps are truncated to a coarser resolution than the real underlying event ordering, an exact match can silently admit a feature computed a fraction of a second after the true decision instant. When that ambiguity exists, pass allow_exact_matches=False to force strictly-earlier matches only.`,
+    python: `import pandas as pd
+
+labels = pd.DataFrame({
+    "decision_time": pd.to_datetime(["2026-01-02 09:30:00", "2026-01-02 10:00:00"]),
+    "ticker": ["AAPL", "AAPL"],
+})
+features = pd.DataFrame({
+    "publish_time": pd.to_datetime(["2026-01-02 09:30:00", "2026-01-02 09:58:00"]),
+    "ticker": ["AAPL", "AAPL"],
+    "feature_value": [1.5, 2.0],
+})
+
+labels = labels.sort_values("decision_time")
+features = features.sort_values("publish_time")
+
+# default: an exact tie (09:30:00 == 09:30:00) is accepted as a valid match
+joined_default = pd.merge_asof(
+    labels, features, left_on="decision_time", right_on="publish_time",
+    by="ticker", direction="backward",
+)
+print(joined_default[["decision_time", "feature_value"]])
+# first row matches feature_value=1.5 from the exact-tie publish_time
+
+# strict: exact ties are rejected, forcing a strictly-earlier publish_time
+joined_strict = pd.merge_asof(
+    labels, features, left_on="decision_time", right_on="publish_time",
+    by="ticker", direction="backward", allow_exact_matches=False,
+)
+print(joined_strict[["decision_time", "feature_value"]])
+# first row now has no strictly-earlier feature to match -- comes back NaN`,
+    trap: `Assuming merge_asof with direction='backward' is automatically point-in-time safe regardless of the allow_exact_matches setting, without checking whether exact ties in your specific data mean "knowable by then" or "recorded at the same coarse resolution, true order unknown."`,
+    followUp: `How would you even detect that your timestamps are coarser than the true event ordering? (Look for an unusually high rate of exact-timestamp ties between two feeds that should almost never align to the exact second -- a telltale sign the real sub-second ordering has been rounded away.)`,
+  },
 ];

@@ -4368,4 +4368,33 @@ print(transform_result.index.names)  # ['date']`,
     trap: `Assuming the extra index level is a pandas version quirk or a bug in your function, and "fixing" it with a hardcoded .droplevel(0) that happens to work on today's pandas version but breaks the moment the function's return shape changes.`,
     followUp: `If my_func returns a single scalar per group instead of a Series, does group_keys still matter? (No -- for a true reduction returning one value per group, apply()'s result is just indexed by the group keys directly; group_keys only affects the ambiguous case where the return value looks like it could be re-aligned to the original rows.)`,
   },
+  {
+    id: "qr-data-20261212-map-dict-vs-replace-unmapped",
+    module: "data",
+    title: "Series.map() with a dict silently turns any key it doesn't recognize into NaN, while .replace() leaves unmapped values untouched",
+    difficulty: "warmup",
+    question: `You're translating a column of raw ticker symbols into GICS sector codes using a dict you built from a reference table: df['sector'] = df['ticker'].map(sector_dict). Some rows come back NaN even though the ticker column itself has no missing values. What's going on, and how would .replace() behave differently on the exact same dict?`,
+    thinking: `.map(dict) treats the dict as a complete lookup table, not a set of substitution rules -- it is designed to answer "what does this key correspond to," so any key that isn't present in the dict becomes NaN by design, with no error raised. .replace(dict) has a different contract: it only swaps values that match a key it recognizes and passes every other value straight through unchanged, which is the behavior you'd want for patching a handful of known-bad entries rather than doing a full lookup. The NaNs you're seeing are not evidence that the ticker column has missing values -- they're evidence that your sector reference table is missing those specific tickers (a newly-listed name, a merger, a coverage gap). Before touching the ticker column, you should isolate exactly which tickers produced NaN and check them against your reference table.`,
+    answer: `.map(dict) performs a full lookup -- any key absent from the dict becomes NaN by design, because map assumes the dict is a complete mapping, not a patch. .replace(dict) only substitutes values it recognizes and leaves everything else untouched. The NaNs here mean specific tickers are missing from the sector dict, not that the ticker column has missing values -- run df.loc[df['sector'].isna(), 'ticker'].unique() to see exactly which ones before assuming the source data is dirty.`,
+    python: `import pandas as pd
+
+df = pd.DataFrame({"ticker": ["AAPL", "MSFT", "ZZZZ", "GOOG"]})
+sector_dict = {"AAPL": "Tech", "MSFT": "Tech", "GOOG": "Comm Services"}
+# ZZZZ has no entry in sector_dict
+
+mapped = df["ticker"].map(sector_dict)
+print(mapped.tolist())
+# ['Tech', 'Tech', nan, 'Comm Services'] -- ZZZZ becomes NaN, a full lookup
+
+replaced = df["ticker"].replace(sector_dict)
+print(replaced.tolist())
+# ['Tech', 'Tech', 'ZZZZ', 'Comm Services'] -- ZZZZ passes through unchanged
+
+# find exactly which tickers are missing from the reference table
+missing = df.loc[mapped.isna(), "ticker"].unique()
+print("tickers missing from sector_dict:", missing.tolist())
+# ['ZZZZ']`,
+    trap: `Assuming a NaN after .map() means the source column had missing values, and going looking for a bug in the ticker column itself instead of checking which keys are absent from the reference dict.`,
+    followUp: `How would you make map() leave unmapped values as the original ticker instead of NaN? (map() itself has no "pass through" option; either use .replace() instead, or chain .fillna(df['ticker']) onto the map() result to backfill the original value wherever the lookup failed.)`,
+  },
 ];

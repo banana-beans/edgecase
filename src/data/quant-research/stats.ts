@@ -4509,4 +4509,37 @@ print("hit rate excluding zero-return days:         ", round(hit_rate_nonzero_on
     trap: `Assuming the disagreement must be a bug in one teammate's code because "hit rate" sounds like an unambiguous quantity. It's a genuinely underspecified metric the moment zero-return days exist in meaningful numbers, and both computations can be completely correct implementations of two different definitions.`,
     followUp: `Does this matter for a highly liquid large-cap universe? (Much less -- exact-zero daily returns are rare for liquid names, so the two conventions nearly coincide; the issue specifically shows up wherever flat days are common, illiquid names, coarse tick sizes, or low-frequency OTC pricing.)`,
   },
+  {
+    id: "qr-stats-20261212-correlation-vs-cointegration-pairs-trade",
+    module: "stats",
+    title: "Two price series can be highly correlated in daily returns without being cointegrated in levels -- only the second property gives you a spread that actually mean-reverts",
+    difficulty: "warmup",
+    question: `You're screening for pairs-trade candidates by ranking pairs on the correlation of their daily returns. Your top-ranked pair has a 0.9 return correlation, but when you actually trade the price spread, it never comes back -- it drifts away indefinitely. What did the correlation screen miss?`,
+    thinking: `Return correlation measures whether two series tend to move in the same direction on the same day -- a statement entirely about their short-run CHANGES. It says nothing about whether their price LEVELS stay tethered to each other over time: two series can move together day to day (high return correlation) while each is still its own random walk, drifting apart permanently, if the correlation is really just picking up that both tend to rise on up-market days. Cointegration is the levels question: does some linear combination of the two price levels (the spread, at the right hedge ratio) form a STATIONARY series that reverts to a stable mean, instead of wandering forever the way each series does on its own. A pairs trade is a direct bet on that spread mean-reverting, which is exactly what a cointegration test (Engle-Granger, or Johansen for more than two series) checks for, and plain return correlation simply does not.`,
+    answer: `Correlation measures whether returns move together day to day; cointegration measures whether price LEVELS stay tethered together over time, which is what a mean-reverting spread actually requires. Two series can have high return correlation while each wanders off as its own independent random walk with no stable relationship between their levels -- exactly the pair that looks great on a correlation screen and never mean-reverts in practice. Screen for cointegration on price levels (Engle-Granger or Johansen test), not correlation of returns, whenever the trade itself is a bet on reversion.`,
+    python: `import numpy as np
+import pandas as pd
+from statsmodels.tsa.stattools import coint
+
+rng = np.random.default_rng(0)
+n = 500
+
+# a shared market-wide shock drives both series' daily moves (high return
+# correlation), but each also carries its own independent cumulative drift,
+# so their LEVELS have no stable, mean-reverting relationship
+common_shock = rng.normal(0, 1, n)
+price_a = 100 + np.cumsum(common_shock + rng.normal(0, 0.1, n))
+price_b = 100 + np.cumsum(common_shock + rng.normal(0, 0.1, n))
+
+return_corr = pd.Series(np.diff(price_a)).corr(pd.Series(np.diff(price_b)))
+_, coint_pvalue, _ = coint(price_a, price_b)
+
+print("return correlation:    ", round(return_corr, 3))
+# high, often 0.9+, since both series share the same daily shock
+print("cointegration p-value: ", round(coint_pvalue, 3))
+# not small -- the test can't reject "no cointegration," matching the
+# observed fact that the spread just drifts instead of mean-reverting`,
+    trap: `Ranking pairs-trade candidates by return correlation as a proxy for "they'll mean-revert together." It's the wrong statistical object entirely -- correlation is about changes, cointegration is about levels.`,
+    followUp: `Can a pair be cointegrated with low return correlation? (Yes, at least in principle -- correlation and cointegration are different, non-nested properties of the data, though in practice a genuinely cointegrated pair usually does also show meaningfully positive return correlation.)`,
+  },
 ];
