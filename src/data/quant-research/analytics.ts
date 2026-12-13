@@ -4328,4 +4328,36 @@ print("avg max drawdown, 10yr history:", round(np.mean(dd_10yr), 4))
     trap: `Comparing Calmar ratios (or raw max drawdown) across strategies or managers with very different track-record lengths without adjusting for the fact that drawdown is a running minimum, not a stable property of the return distribution.`,
     followUp: `Does the same bias apply to comparing max drawdown directly, not just Calmar? (Yes, identically -- any comparison based on max drawdown across unequal history lengths carries this bias, since the underlying quantity being compared is itself a function of how much time each strategy has had to realize its tail.)`,
   },
+  {
+    id: "qr-analytics-20261213-comparing-sharpe-over-mismatched-periods",
+    module: "analytics",
+    title: "Strategy A's Sharpe over 2022-2024 beating Strategy B's Sharpe over 2018-2024 doesn't mean A is better -- they were graded on different markets",
+    difficulty: "warmup",
+    question: `A teammate reports Strategy A has a Sharpe of 1.8 and Strategy B has a Sharpe of 1.1, and concludes A is the stronger strategy. You notice A's backtest only runs 2022-2024 while B's runs 2018-2024. What's wrong with the comparison as stated, and what would you ask for before accepting the conclusion?`,
+    thinking: `A Sharpe ratio is always a statement about a strategy's performance over ONE specific sample of market history -- it is not a stable property of the strategy itself, the way a chess rating aims to be independent of which opponents you happened to play. If A's window excludes a period that was hard on B (say, a volatile 2018-2021 stretch), the comparison isn't "which strategy is better," it's "which strategy had the easier test." The right fix is almost always to recompute both Sharpes over the SAME overlapping window first -- that's the only truly apples-to-apples number -- and only then separately ask whether B's performance over its extra years says anything useful (maybe it shows B has a longer track record of surviving hard regimes, which is actually a point in B's favor, not against it, once framed correctly). Reporting two Sharpes computed over different calendar spans next to each other as if they answer the same question is a common, easy-to-miss framing error, since both numbers individually look perfectly legitimate.`,
+    answer: `A Sharpe ratio reflects performance over its specific sample window, not a fixed property of the strategy -- comparing A's 2022-2024 Sharpe to B's 2018-2024 Sharpe is really comparing two different markets, not two strategies on equal footing. Before accepting the conclusion, recompute both Sharpes over the identical overlapping window (2022-2024 for both) as the real apples-to-apples comparison, and treat B's additional 2018-2021 track record as a separate, additional data point about robustness -- not as part of the same head-to-head number.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(11)
+dates_full = pd.bdate_range("2018-01-02", "2024-12-31")
+dates_recent = dates_full[dates_full >= "2022-01-01"]
+
+strat_a_recent = pd.Series(rng.normal(0.0008, 0.009, size=len(dates_recent)), index=dates_recent)
+strat_b_full = pd.Series(rng.normal(0.0004, 0.010, size=len(dates_full)), index=dates_full)
+
+def sharpe(returns: pd.Series) -> float:
+    return returns.mean() / returns.std() * np.sqrt(252)
+
+print("A, its own full window (2022-2024): ", round(sharpe(strat_a_recent), 2))
+print("B, its own full window (2018-2024): ", round(sharpe(strat_b_full), 2))
+# the reported, mismatched comparison -- different market regimes, not an apples-to-apples test
+
+strat_b_same_window = strat_b_full.loc[strat_b_full.index.isin(dates_recent)]
+print("A vs B, SAME window (2022-2024 only):",
+      round(sharpe(strat_a_recent), 2), "vs", round(sharpe(strat_b_same_window), 2))
+# this is the only comparison that actually isolates strategy skill from sample period`,
+    trap: `Treating a Sharpe ratio as if it's a context-free score, like a test grade on a fixed scale, rather than a number that's always conditional on the specific market history it was computed over -- two individually correct Sharpe numbers can still be an invalid comparison when placed side by side.`,
+    followUp: `If B's same-window Sharpe still trails A's, does that settle which strategy is better going forward? (No -- it settles which one performed better over that specific realized window, which is still just one sample path; it's evidence, not proof, and B's longer track record surviving additional regimes A has never been tested on is a separate consideration worth weighing alongside the matched-window number, not something the matched comparison erases.)`,
+  },
 ];

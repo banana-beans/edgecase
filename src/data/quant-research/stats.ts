@@ -4542,4 +4542,34 @@ print("cointegration p-value: ", round(coint_pvalue, 3))
     trap: `Ranking pairs-trade candidates by return correlation as a proxy for "they'll mean-revert together." It's the wrong statistical object entirely -- correlation is about changes, cointegration is about levels.`,
     followUp: `Can a pair be cointegrated with low return correlation? (Yes, at least in principle -- correlation and cointegration are different, non-nested properties of the data, though in practice a genuinely cointegrated pair usually does also show meaningfully positive return correlation.)`,
   },
+  {
+    id: "qr-stats-20261213-ic-significance-test-biased-by-held-days-filter",
+    module: "stats",
+    title: "Computing IC only over the days a position actually survived a stop-loss or liquidity filter overstates significance -- the dropped days weren't a random subset",
+    difficulty: "core",
+    question: `Your signal's book applies a stop-loss: any name that draws down more than 8% intraday gets exited and excluded from that day's forward-return calculation going forward. When you compute the signal's IC time series and t-stat for a report, should you average IC only over days where no stop-loss fired, or over every day the signal produced a prediction regardless of what happened afterward?`,
+    thinking: `A t-test on a mean assumes the sample you're averaging over is the right population to be asking the question about, not a population that's been filtered by the very outcome you're trying to measure. The stop-loss doesn't fire randomly -- it fires disproportionately on the days the signal's prediction was about to be most wrong, which is exactly the tail the IC calculation is supposed to be penalized for. If you exclude stopped-out names from the IC average, you're computing "how good was the signal, conditional on it not having just been very wrong" -- a survivorship filter applied to the significance test itself, not just to the P&L. The resulting IC and its t-stat will look better and more significant than the signal's true unconditional forecasting power, because the sample has been curated after the fact by an outcome-dependent rule. The fix is to compute IC over every prediction the signal made, whether or not a downstream risk rule later intervened on that position -- the stop-loss is a portfolio-construction decision, not evidence that the forecast itself should be excluded from the forecast-quality measurement.`,
+    answer: `Average IC over every day the signal made a prediction, not just the days a position survived without the stop-loss firing. The stop-loss doesn't exclude days at random -- it disproportionately removes the days the signal was most wrong, so conditioning the significance test on "didn't get stopped out" is an outcome-dependent filter on the very thing you're testing. That inflates both the IC and its t-stat relative to the signal's true unconditional forecasting power. The stop-loss is a risk-management decision about position sizing, not a reason to exclude that prediction from a measure of forecast quality.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(7)
+n_days = 500
+signal = rng.normal(size=n_days)
+fwd_ret = 0.15 * signal + rng.normal(scale=1.0, size=n_days)  # modest genuine edge
+
+# the stop-loss fires preferentially when the realized return was very bad --
+# i.e. it's correlated with the very thing we're about to measure IC against
+stopped_out = fwd_ret < np.quantile(fwd_ret, 0.10)  # worst 10% of days
+
+ic_all_days = pd.Series(signal).corr(pd.Series(fwd_ret))
+ic_survivors_only = pd.Series(signal[~stopped_out]).corr(pd.Series(fwd_ret[~stopped_out]))
+
+print(f"IC over every prediction:        {ic_all_days:.3f}")
+print(f"IC over stop-loss survivors only: {ic_survivors_only:.3f}")
+# the survivors-only IC comes out higher -- removing the worst-outcome days
+# mechanically improves the correlation with that same outcome variable`,
+    trap: `Reasoning that excluding stopped-out days is fine because "the stop-loss already happened, so those returns aren't realistic anyway" -- that confuses the P&L calculation (where the stop-loss genuinely did cap the realized loss) with the forecast-quality calculation (where the signal's prediction for that day is still a real data point about how good the signal is).`,
+    followUp: `Would the same bias appear if you instead excluded days with missing or halted price data from the IC calculation? (Only if the missingness itself is correlated with the forward return outcome -- a halt right before a bad earnings surprise is not a random omission either, so the same "is the filter outcome-dependent" question applies to any exclusion rule, not just stop-losses.)`,
+  },
 ];

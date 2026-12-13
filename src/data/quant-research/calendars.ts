@@ -4163,4 +4163,34 @@ print(utc.tolist())
     trap: `Calling .dt.tz_localize('UTC') directly on naive data that's actually Eastern time, because tz_localize doesn't raise the way tz_convert does -- it will happily "succeed" while silently mislabeling every timestamp.`,
     followUp: `What happens on the one day a year this column crosses a DST transition, where the same wall-clock hour occurs twice during fall-back? (tz_localize raises AmbiguousTimeError unless you pass ambiguous= explicitly -- 'infer' uses the data's own ordering to resolve which occurrence is which, or you pass a boolean array if you know the UTC offset independently.)`,
   },
+  {
+    id: "qr-calendars-20261213-weekly-resample-anchor-ignores-holidays",
+    module: "calendars",
+    title: "resample('W-FRI') labels a week by Friday even when Friday was a market holiday -- it silently grabs Thursday's close under a Friday-dated label",
+    difficulty: "core",
+    question: `You build weekly closes with daily_px.resample('W-FRI').last() to get a Friday-anchored weekly series. One week, Friday was a market holiday (so there's no Friday row in daily_px at all), but the output still has a row dated that Friday with a non-null price. Where did that value actually come from, and is it wrong?`,
+    thinking: `A 'W-FRI' resample anchor is a purely calendar-based rule: it groups every row into weekly buckets that each END on a Friday, and it has no concept of market holidays at all -- it's the same anchor pandas would use for a dataset that has nothing to do with exchanges. When the real Friday has no row in your DataFrame, .last() just returns the last row that DOES exist inside that bucket, which is Thursday's close, and stamps it with the bucket's label date -- Friday. The number itself isn't corrupted (it genuinely is the last price known that week), but the LABEL is misleading: anyone joining this weekly series against another feed by exact date, or computing a Friday-to-Friday return and assuming both ends are real trading-day closes, is actually comparing a real Friday close one week to a stand-in Thursday close the next. The fix is either to resample against the actual trading calendar's week-ending dates (pandas_market_calendars) rather than a generic calendar anchor, or to explicitly relabel resampled rows with the last real trading date in each bucket.`,
+    answer: `resample('W-FRI') is a pure calendar rule with no knowledge of market holidays -- it buckets rows into weeks ending on a Friday regardless of whether that Friday actually traded. When Friday is a holiday, .last() returns the last row that exists in the bucket (Thursday's close) but still stamps it with the Friday label. The price is real, but the label is misleading -- any join or week-over-week return calculation that assumes the label date is also the trading date is implicitly comparing a holiday-shortened week to a full one without knowing it.`,
+    python: `import pandas as pd
+
+# a week where Friday (Jan 1, New Year's Day) is a market holiday
+idx = pd.to_datetime(["2027-12-27", "2027-12-28", "2027-12-29", "2027-12-30"])  # Mon-Thu, no Fri row
+daily_px = pd.Series([100, 101, 102, 103], index=idx)
+
+weekly = daily_px.resample("W-FRI").last()
+print(weekly)
+# label is 2028-01-01 (a Friday) but the VALUE is 103, Thursday's close --
+# resample has no idea that Friday was a holiday, it just took the bucket's last row
+
+# fix: tag each row with its own calendar date, carry that through
+last_real_date = daily_px.resample("W-FRI").apply(lambda s: s.index.max())
+weekly_honest = pd.DataFrame({
+    "close": weekly,
+    "actual_trading_date": last_real_date,
+})
+print(weekly_honest)
+# actual_trading_date column reveals the Friday-labeled row really came from Dec 30`,
+    trap: `Assuming a resampled weekly series' index label always corresponds to a real trading session just because it fell on a weekday -- a holiday-shortened week silently substitutes the nearest prior trading day's value without flagging it.`,
+    followUp: `Would a left join of this weekly series against a second feed that's genuinely Friday-dated (like an options-expiration series) break here? (Yes -- the join would succeed on matching Friday labels and pair a real Friday value from the second feed against a stand-in Thursday value from this one, with nothing in the join itself signaling the mismatch.)`,
+  },
 ];

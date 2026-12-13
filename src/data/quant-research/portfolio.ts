@@ -4340,4 +4340,34 @@ print("share of total risk:   ", np.round(risk_contrib, 3))
     trap: `Assuming 1/vol weighting IS risk parity, since the name is often used loosely that way in practice -- the two coincide only in the special case where every pairwise correlation across the book is identical.`,
     followUp: `When do inverse-vol weights happen to equal true ERC weights? (Only when every pairwise correlation is the same across every asset pair -- a single-factor equicorrelation structure -- which collapses the covariance matrix's off-diagonal information into something that no longer distinguishes any asset from any other.)`,
   },
+  {
+    id: "qr-portfolio-20261213-gics-neutral-not-risk-factor-neutral",
+    module: "portfolio",
+    title: "A book that's dollar-neutral in every GICS sector can still carry significant exposure to a statistical risk factor, because sector labels and risk-model factors aren't the same partition of the world",
+    difficulty: "hard",
+    question: `Your long-short book is constrained to be dollar-neutral within every one of the 11 GICS sectors -- long and short dollars match exactly, sector by sector. Someone runs it through a commercial multi-factor risk model and comes back saying the book has a large, statistically significant loading on a 'momentum' risk factor you never intended to take. How is that possible if every sector nets to zero?`,
+    thinking: `GICS sectors are a classification scheme based on what a company sells -- it's a partition of names by business activity, built for description, not for risk decomposition. A statistical or fundamental risk model's factors (value, momentum, size, quality, and so on) are a completely different partition of the SAME variance -- built by asking which combinations of names actually move together in returns, independent of what industry they're officially classified in. Being net-zero dollars within each GICS bucket says nothing about being net-zero on any risk-model factor, because stocks within one GICS sector can have very different momentum scores, and stocks across different sectors can share a common momentum tilt that a sector-only constraint can't see or control for at all -- the two groupings simply aren't aligned, so neutralizing one tells you almost nothing about the other. If your long book happens to be full of recent winners and your short book full of recent losers within each sector (a very natural thing for a momentum-correlated alpha signal to produce), you get a large net momentum loading even while every single sector nets to exactly zero dollars.`,
+    answer: `GICS sector and a risk model's style factors are two different, non-aligned partitions of the same return variance -- one classifies by business activity, the other by which names actually co-move. Being dollar-neutral within every sector constrains only the sector partition; it puts no constraint at all on momentum, value, or any other style factor, since names within a sector can have very different factor scores and the long/short tilt can still line up with one of those factors even while every sector nets to zero. The fix is to add the risk model's own factor exposures as explicit constraints in the optimizer, not to assume sector-neutrality implies factor-neutrality.`,
+    python: `import pandas as pd
+import numpy as np
+
+book = pd.DataFrame({
+    "name": ["A", "B", "C", "D"],
+    "sector": ["Tech", "Tech", "Energy", "Energy"],
+    "weight": [0.10, -0.10, 0.10, -0.10],      # dollar-neutral within EVERY sector, by construction
+    "momentum_score": [1.8, -1.6, 1.5, -1.7],   # but longs are high-momentum, shorts are low-momentum
+})
+
+sector_net = book.groupby("sector")["weight"].sum()
+print(sector_net)
+# Tech 0.0, Energy 0.0 -- perfectly sector dollar-neutral
+
+momentum_exposure = (book["weight"] * book["momentum_score"]).sum()
+print(f"net momentum factor exposure: {momentum_exposure:.3f}")
+# large and nonzero -- sector neutrality said nothing about this at all,
+# because momentum_score varies within each sector and the long/short
+# split happens to line up with it`,
+    trap: `Treating "neutral within every sector bucket I constrained" as equivalent to "neutral to every source of systematic risk" -- any factor the optimizer wasn't explicitly told to control for can still ride along undetected inside a book that looks perfectly clean on the dimension that WAS constrained.`,
+    followUp: `Would adding more granular sector buckets (sub-industry instead of sector) fix this? (No -- finer industry buckets still classify by business activity, not by return co-movement, so the same gap persists; closing it requires constraining the risk model's own style-factor exposures directly, which is a different set of columns entirely from any industry classification.)`,
+  },
 ];

@@ -4372,4 +4372,38 @@ print("buggy dollar volume (adj price * raw volume):", buggy_dollar_volume.tolis
     trap: `Trusting a split-adjusted price column by itself for any dollar-notional calculation, without checking that the volume (or shares outstanding) series it's being multiplied against carries the matching inverse adjustment.`,
     followUp: `Does this same mismatch affect a shares-outstanding-based market cap calculation? (Yes, identically -- if price is split-adjusted downward but shares outstanding is left at its raw historical value instead of being adjusted upward by the same factor, market cap comes out understated by exactly the split factor for every pre-split day.)`,
   },
+  {
+    id: "qr-cleaning-20261213-vendor-silently-restates-historical-ohlc",
+    module: "cleaning",
+    title: "A vendor's 'historical' close for the same date can differ between two pulls taken weeks apart -- silent restatement, not just corporate-action adjustment",
+    difficulty: "hard",
+    question: `You re-downloaded three years of daily OHLC from your vendor to extend the dataset through today, using the exact same API call as last quarter. When you diff the new pull against your old saved copy for dates that both cover, a handful of closes from over a year ago have changed by a few cents, with no split or dividend recorded on those dates. What's going on, and how should your pipeline handle it?`,
+    thinking: `Not every change to a historical price comes from a corporate action you can look up. Vendors occasionally restate raw historical bars for reasons that have nothing to do with splits or dividends: a late correction to an exchange's consolidated tape, a reclassification of which venue's print counts as the official close, or a bug fix on the vendor's own side that reprocesses old data silently, with no changelog entry tied to the affected date. Because there's no corporate-action flag to explain it, a pipeline that only checks the corporate-actions feed before accepting a new pull will treat the restated number as correct without ever knowing it changed, and any cached derived feature (returns, rolling stats) computed from the old value is now stale relative to the new source of truth. The practical defense is to never silently overwrite an already-published historical bar in place -- keep both old and new values with their pull timestamp, log every diff above a tolerance when re-pulling overlapping history, and treat a sudden spike in small, unexplained diffs as a signal to ask the vendor what changed, rather than auto-trusting the newer pull as strictly better.`,
+    answer: `Some vendors restate historical OHLC with no corporate action attached -- a tape correction, a venue-classification change, or a backend reprocessing bug -- so re-pulling the same historical window can legitimately return different numbers for dates you already have on file. The pipeline shouldn't silently overwrite old values in place; it should diff new pulls against the saved copy for any overlapping dates, log every unexplained change above a small tolerance, and keep both versions with a pull timestamp so a restated derived feature can be traced back to exactly when and how much the input changed.`,
+    python: `import pandas as pd
+
+old_pull = pd.DataFrame({
+    "date": pd.to_datetime(["2025-03-03", "2025-03-04", "2025-03-05"]),
+    "close": [142.11, 143.05, 141.98],
+}).set_index("date")
+
+new_pull = pd.DataFrame({
+    "date": pd.to_datetime(["2025-03-03", "2025-03-04", "2025-03-05"]),
+    "close": [142.11, 143.09, 141.98],  # 2025-03-04 quietly restated, no CA on file
+}).set_index("date")
+
+diff = (new_pull["close"] - old_pull["close"]).rename("delta")
+restated = diff[diff.abs() > 1e-6]  # tolerance for float noise, not a real threshold
+print(restated)
+# 2025-03-04    0.04 -- unexplained by any split/dividend record
+
+# never overwrite silently: keep both, tagged by when each was pulled
+audit_trail = pd.concat(
+    {"2025-06-01_pull": old_pull["close"], "2025-09-15_pull": new_pull["close"]},
+    axis=1,
+)
+print(audit_trail.loc[restated.index])`,
+    trap: `Treating "no corporate action recorded on that date" as proof the old value must have been wrong and the new pull is simply more accurate -- restatement can go either direction, and without knowing WHY it changed you can't tell which pull (if either) is right.`,
+    followUp: `How would this interact with a backtest whose results you already reported? (Any derived feature or P&L number computed from the old pull is now technically stale relative to the vendor's current data -- which is exactly why saving the raw pull with its timestamp matters, so a restated result can be explained by pointing at the specific input that moved, instead of looking like an unreproducible backtest.)`,
+  },
 ];

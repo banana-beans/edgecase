@@ -4493,4 +4493,43 @@ print(joined_strict[["decision_time", "feature_value"]])
     trap: `Assuming merge_asof with direction='backward' is automatically point-in-time safe regardless of the allow_exact_matches setting, without checking whether exact ties in your specific data mean "knowable by then" or "recorded at the same coarse resolution, true order unknown."`,
     followUp: `How would you even detect that your timestamps are coarser than the true event ordering? (Look for an unusually high rate of exact-timestamp ties between two feeds that should almost never align to the exact second -- a telltale sign the real sub-second ordering has been rounded away.)`,
   },
+  {
+    id: "qr-pit-20261213-single-asof-timestamp-for-multi-field-report",
+    module: "pit",
+    title: "A single 'report as-of' timestamp on a fundamentals row is only point-in-time correct for the fields that were actually known at that moment -- not every field the vendor bundled into the same row",
+    difficulty: "hard",
+    question: `Your fundamentals vendor gives each quarterly row one as_of_date, which they document as the 10-Q filing date. The row includes both reported EPS (known at filing) and a 'management guidance' field that the same company often updates in a press release days or weeks AFTER the filing. You merge_asof your price panel against this table using as_of_date for every column in the row. What's the point-in-time bug, and is it the same kind of leak as a normal lookahead?`,
+    thinking: `merge_asof matches on a single timestamp per row, but that timestamp is only a correct "knowable by" boundary for the fields that were genuinely finalized at that moment. The vendor stores one row per fiscal quarter with many columns, and as_of_date documents when the FILING happened -- it says nothing about when every other column in that same row was last updated. If management guidance is revised in a press release two weeks after the filing and the vendor just updates the existing row in place rather than creating a new dated row, your merge_asof is matching a price on day T against a guidance NUMBER that wasn't actually public until day T+14, even though EPS in that same row genuinely was knowable on day T. This is still lookahead bias, but it's a subtler variant than the classic single-field case: the row's documented as_of_date is right for some columns and silently wrong for others, so you can't fix it by just picking a "better" timestamp for the whole row -- you need the vendor's true field-level revision history, or you need to treat every late-updating field as its own point-in-time series with its own as-of date, not borrow the filing date from a sibling column.`,
+    answer: `The bug is that one as_of_date on a multi-field row is only truly point-in-time correct for the fields that were finalized at that exact moment -- here, reported EPS, not management guidance, which the vendor updates in place after a later press release without changing the row's timestamp. merge_asof against that single date leaks the later guidance number backward to earlier price dates. It's the same lookahead mechanism as a classic single-field leak, just hidden one level deeper: you need each field's own true revision timestamp, not the filing date borrowed from a sibling column in the same row.`,
+    python: `import pandas as pd
+
+# vendor's quarterly row: one as_of_date, but two fields with different true "knowable" dates
+fundamentals = pd.DataFrame({
+    "as_of_date": pd.to_datetime(["2026-01-20"]),       # documented: the 10-Q filing date
+    "eps": [1.42],                                        # genuinely known on as_of_date
+    "guidance_true_known_date": pd.to_datetime(["2026-02-03"]),  # press release, 2 weeks later
+    "guidance": [1.60],
+})
+
+prices = pd.DataFrame({
+    "date": pd.to_datetime(["2026-01-22", "2026-02-05"]),
+    "px": [50.1, 51.4],
+})
+
+# naive: trust as_of_date for every column, including guidance
+naive = pd.merge_asof(prices, fundamentals, left_on="date", right_on="as_of_date")
+print(naive[["date", "eps", "guidance"]])
+# both rows get guidance=1.60 -- the Jan 22 row sees a number not public until Feb 3
+
+# correct: join each field on ITS OWN true as-of date, separately
+eps_feed = fundamentals[["as_of_date", "eps"]]
+guidance_feed = fundamentals.rename(columns={"guidance_true_known_date": "as_of_date"})[["as_of_date", "guidance"]]
+
+fixed = pd.merge_asof(prices, eps_feed, left_on="date", right_on="as_of_date")
+fixed = pd.merge_asof(fixed, guidance_feed, left_on="date", right_on="as_of_date", suffixes=("", "_g"))
+print(fixed[["date", "eps", "guidance"]])
+# Jan 22 row now correctly has guidance = NaN -- not yet known`,
+    trap: `Assuming that because merge_asof is the "point-in-time safe" tool, using it automatically makes every column in the right-hand table correctly timed -- it only makes the JOIN correct relative to whichever single timestamp column you tell it to match on, and a multi-field row can have fields that genuinely need different ones.`,
+    followUp: `How would you even find these hidden multi-timestamp fields in a vendor table you didn't build? (Diff successive historical snapshots of the same reported quarter pulled weeks apart -- any column whose value changes between snapshots without a new row being added is a field with its own later true as-of date hiding behind the row's single documented timestamp.)`,
+  },
 ];

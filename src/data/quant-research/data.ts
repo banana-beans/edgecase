@@ -4397,4 +4397,39 @@ print("tickers missing from sector_dict:", missing.tolist())
     trap: `Assuming a NaN after .map() means the source column had missing values, and going looking for a bug in the ticker column itself instead of checking which keys are absent from the reference dict.`,
     followUp: `How would you make map() leave unmapped values as the original ticker instead of NaN? (map() itself has no "pass through" option; either use .replace() instead, or chain .fillna(df['ticker']) onto the map() result to backfill the original value wherever the lookup failed.)`,
   },
+  {
+    id: "qr-data-20261213-concat-in-loop-quadratic-and-duplicate-index",
+    module: "data",
+    title: "Calling pd.concat() inside a per-day loop to build a historical panel is quadratic, and the leftover per-day index makes the result silently carry duplicate index values",
+    difficulty: "warmup",
+    question: `You're assembling five years of daily data into one panel by looping over dates, loading each day's DataFrame, and doing panel = pd.concat([panel, day_df]) at every iteration. It technically works but takes minutes to run and something's off: panel.loc[some_date] sometimes returns multiple rows you didn't expect. What are the two separate problems here, and how would you fix the loop?`,
+    thinking: `pd.concat() always allocates a brand-new combined array and copies every existing row into it -- it never grows an array in place. Calling it once per day means the first day's rows get re-copied on every single subsequent iteration, so total work scales as 1+2+3+...+n, which is O(n^2) in the number of days, not O(n). Separately, each day_df likely still carries its own default RangeIndex (0, 1, 2, ...) from however it was built, and concat() just stacks those indexes end to end rather than renumbering them -- so index value 0 appears once per day in the final panel. That's exactly why panel.loc[0] (or any accidental positional-looking lookup) returns one row per day instead of one row total. The fix for both: collect each day's DataFrame into a plain python list, and call pd.concat() exactly once at the end with ignore_index=True (if the per-day index carries no information) or after confirming each day_df is indexed by something meaningful like date.`,
+    answer: `Two bugs in one pattern. Performance: concat() copies the whole accumulated array every call, so concatenating inside a loop is O(n^2) total work instead of O(n) -- collect DataFrames in a list and concat() once outside the loop. Correctness: each day_df likely has its own default RangeIndex starting at 0, and concat() stacks indexes as-is without renumbering, so the final panel has the value 0 repeated once per day -- pass ignore_index=True (or set a meaningful index like date before concatenating) to avoid duplicate index labels silently fanning out any .loc[] lookup.`,
+    python: `import pandas as pd
+import numpy as np
+
+dates = pd.bdate_range("2021-01-04", periods=4)
+
+# the slow + buggy pattern: concat inside the loop, default RangeIndex kept
+panel_bad = pd.DataFrame()
+for d in dates:
+    day_df = pd.DataFrame({"px": np.random.rand(3)})  # default index 0,1,2 every day
+    panel_bad = pd.concat([panel_bad, day_df])  # re-copies everything, every time
+
+print(panel_bad.index.tolist())
+# [0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2] -- index value 0 appears 4 times
+print(len(panel_bad.loc[0]))  # 4 rows back from a lookup that looks like "one row"
+
+# the fix: build a list first, concat once, and give it a real index
+frames = []
+for d in dates:
+    day_df = pd.DataFrame({"px": np.random.rand(3)})
+    day_df.index = pd.MultiIndex.from_product([[d], day_df.index], names=["date", "row"])
+    frames.append(day_df)
+
+panel_good = pd.concat(frames)  # single O(n) copy, not n copies
+print(panel_good.loc[dates[0]])  # exactly 3 rows, unambiguous`,
+    trap: `Treating the quadratic slowdown as the only issue and "fixing" it by just moving pd.concat() outside the loop without also addressing the duplicated per-day index -- the lookups stay silently wrong even after the speed problem is gone.`,
+    followUp: `Does the same concat-in-a-loop performance trap apply to a python list's .append() inside a loop? (No -- list.append() is amortized O(1) because lists over-allocate capacity; the O(n^2) behavior is specific to concat()/DataFrame construction re-copying the full underlying array buffer on every call, which is why "accumulate in a list, build the DataFrame once" is the standard fix.)`,
+  },
 ];

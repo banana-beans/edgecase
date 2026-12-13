@@ -4291,4 +4291,38 @@ print("sqrt-law cost per share ($):", np.round(sqrt_cost_per_share, 5))
     trap: `Assuming a constant per-share commission-style charge is a reasonable stand-in for market impact just because it's the simplest thing to code into a vectorized backtest.`,
     followUp: `How would you calibrate k and the exponent from real fill data? (Regress realized slippage -- fill price versus arrival price -- against trade_size / ADV in log-log space; the slope estimates the exponent, the intercept estimates k, and you can test whether 0.5 is actually the right exponent for your own execution style instead of assuming it.)`,
   },
+  {
+    id: "qr-backtest-20261213-fixed-holding-period-vs-signal-exit",
+    module: "backtest",
+    title: "Backtesting a fixed N-day holding period instead of a signal-driven exit changes both turnover and the realized cost of the SAME entry signal, not just the exit logic",
+    difficulty: "core",
+    question: `You have an entry signal that's been validated purely on entry-day cross-sectional IC. For the backtest's exit rule, you're deciding between always holding exactly 5 trading days, versus exiting whenever the signal itself decays below a threshold (which could be 2 days or 15 days depending on the name). Why isn't this just a backtest-mechanics footnote -- why would the two choices actually change the strategy's measured Sharpe and costs for the identical entry signal?`,
+    thinking: `The entry signal's own IC curve by forecast horizon tells you how much predictive power is left after 1 day, 5 days, 15 days, and so on -- it typically decays, often unevenly across names. A fixed 5-day hold locks every position into the SAME horizon regardless of whether that name's signal had already decayed to noise by day 2 (in which case you're holding dead weight, exposed to unrewarded risk) or was still strong at day 15 (in which case you're exiting a position that still had real edge left on the table). A signal-driven exit instead ties the holding period to the signal's own observed decay, which can mean very different realized holding periods across names and across time -- shorter average holds raise turnover and trading costs per unit of time, longer average holds reduce them but can also change position correlation and risk exposure over the holding window. Neither choice is free: the fixed hold is simpler and easier to reason about but mismatched to the signal's real decay profile, while the signal-driven exit captures more of the true edge but adds its own estimation risk (the decay threshold itself is a parameter fit on data, with its own overfitting exposure) and its turnover is less predictable to plan around operationally.`,
+    answer: `The entry signal's edge decays at its own pace, often unevenly across names, so a fixed N-day hold either exits early (leaving real edge on the table for slow-decaying names) or holds too long (sitting in dead-signal risk for fast-decaying ones) relative to what the signal itself says. A signal-driven exit captures more of the true edge but makes turnover and holding period name- and time-dependent, which raises its own overfitting risk around the decay threshold choice and makes operational cost planning harder. Both are legitimate choices, but they change realized Sharpe and cost for the exact same entry signal -- exit rule isn't a cosmetic detail layered on top of the backtest, it's part of what's actually being tested.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(3)
+n_names = 200
+entry_ic_strength = rng.uniform(0.02, 0.10, size=n_names)   # same entry signal, varying decay speed
+decay_halflife_days = rng.uniform(1, 20, size=n_names)       # some names decay fast, some slow
+
+# fixed 5-day hold: same horizon for everyone regardless of decay_halflife_days
+fixed_hold_days = np.full(n_names, 5)
+
+# signal-driven: exit once decayed signal strength drops below a threshold
+# remaining_strength(t) = entry_ic_strength * 0.5**(t / halflife)
+threshold = 0.01
+signal_exit_days = decay_halflife_days * np.log2(entry_ic_strength / threshold)
+signal_exit_days = np.clip(signal_exit_days, 1, 30).round()
+
+print("avg hold, fixed rule:      ", fixed_hold_days.mean())
+print("avg hold, signal-driven:   ", signal_exit_days.mean())
+print("fraction held too long under fixed rule (signal decayed before day 5):",
+      (signal_exit_days < fixed_hold_days).mean())
+print("fraction held too short under fixed rule (signal still strong past day 5):",
+      (signal_exit_days > fixed_hold_days).mean())`,
+    trap: `Backtesting only the fixed-holding-period version because it's simpler to code, then reporting the result as "the signal's" Sharpe and cost profile -- it's actually the signal-PLUS-this-particular-exit-rule's Sharpe, and a different exit rule on the identical entries can move both numbers meaningfully.`,
+    followUp: `How would you isolate how much of the measured Sharpe difference is really about the exit rule versus noise? (Hold the entry signal and universe fixed, run both exit rules over the identical entry dates and identical price history, and compare -- since both backtests share every entry decision, any Sharpe or turnover difference is attributable to the exit rule alone, not to sampling variation from different entries.)`,
+  },
 ];

@@ -4457,4 +4457,36 @@ print(df[["date", "sector", "stock", "fwd_ret", "sector_momentum"]])`,
     trap: `transform('mean') on the current day's own label column looks like idiomatic, fast pandas and will silently produce an unrealistically strong backtest, since the feature is partially a copy of the answer.`,
     followUp: `Does rolling().mean() on a resampled per-sector panel avoid this automatically? (Only partly -- you'd still need to shift by at least one period before the rolling window, and you'd still need the leave-one-out exclusion handled separately, since a plain rolling mean over a sector-level series doesn't know to exclude any individual stock's own contribution.)`,
   },
+  {
+    id: "qr-features-20261213-tiny-group-neutralization-degenerate",
+    module: "features",
+    title: "Sector-neutralizing by demeaning within group turns into noise, not signal, the moment a sector has only two or three names on a given day",
+    difficulty: "core",
+    question: `Your universe has a GICS sub-industry with just 3 names on most days (a small, niche segment). You demean a factor within each sub-industry group every day as usual: df['neutral'] = df.groupby(['date','subindustry'])['factor'].transform(lambda x: x - x.mean()). For that 3-name group, is this neutralization doing anything meaningful, and what should you check before trusting it?`,
+    thinking: `Demeaning within a group of size k removes exactly k-1 degrees of freedom of information from that group's k values -- for a 3-name group, you're estimating a group mean from only 3 observations and then subtracting it back out, which leaves very little independent information in the result. In the extreme, a 2-name group's demeaned values are forced to be exact mirror images of each other (one is always +d, the other always -d, for whatever d their original gap was), which isn't a real cross-sectional comparison, it's an identity. The output isn't wrong in a bug sense -- the arithmetic is correct -- but it's not doing what "neutralization" is supposed to do, which is separate a stock's factor value from a believable group-level average. Before trusting group-demeaned output, check the distribution of group sizes per day, not just the overall group count: a few huge sectors and a long tail of tiny ones is common, and tiny groups should either get pooled into a coarser grouping (sub-industry up to industry, or industry up to sector) or be excluded from the neutralized version of the signal entirely rather than silently kept with a degenerate adjustment.`,
+    answer: `Demeaning a 3-name group estimates the group mean from only 3 points and removes it, which leaves almost no independent cross-sectional information in the result -- a 2-name group is degenerate outright, since the two demeaned values are forced to be exact negatives of each other. It's not a bug, but it defeats the purpose of neutralization. Check the distribution of group sizes per day before trusting group-demeaned output, and roll any group below a minimum size threshold (say 5-10 names) up to a coarser grouping level, or exclude those names from the neutralized signal rather than keep a degenerate adjustment.`,
+    python: `import pandas as pd
+
+df = pd.DataFrame({
+    "date": ["2026-01-02"] * 6,
+    "subindustry": ["chip_equip", "chip_equip", "chip_equip", "banks", "banks", "banks"],
+    "factor": [1.0, 2.0, 9.0, 0.5, 0.6, 0.4],  # chip_equip: tiny niche group, banks: broad
+})
+
+group_sizes = df.groupby(["date", "subindustry"])["factor"].transform("size")
+print(group_sizes.tolist())
+# [3, 3, 3, 3, 3, 3] -- same count here, but in a real universe banks would be 40+, not 3
+
+MIN_GROUP = 10
+# roll any group below the threshold up to a coarser level instead of demeaning as-is
+df["group_for_neutral"] = df["subindustry"].where(group_sizes >= MIN_GROUP, "OTHER_SMALL_GROUPS")
+
+df["neutral"] = df.groupby(["date", "group_for_neutral"])["factor"].transform(
+    lambda x: x - x.mean()
+)
+print(df[["subindustry", "group_for_neutral", "factor", "neutral"]])
+# chip_equip (size 3, below threshold) gets pooled into OTHER_SMALL_GROUPS before demeaning`,
+    trap: `Checking only the TOTAL number of distinct groups in the universe and concluding the grouping is fine, without ever checking the per-day, per-group row count -- a sector can have plenty of names overall while still having very few names on days the universe filter happens to exclude most of them (illiquid names, recent IPOs not yet eligible, names mid-corporate-action).`,
+    followUp: `Would widening the group (sub-industry up to sector) always fix this? (It raises the average group size, but it also pools together businesses that may not actually share the same risk drivers, trading off neutralization statistical stability against neutralization economic relevance -- there's no group level that's simultaneously always large and always homogeneous.)`,
+  },
 ];
