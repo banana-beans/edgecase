@@ -4370,4 +4370,39 @@ print(f"net momentum factor exposure: {momentum_exposure:.3f}")
     trap: `Treating "neutral within every sector bucket I constrained" as equivalent to "neutral to every source of systematic risk" -- any factor the optimizer wasn't explicitly told to control for can still ride along undetected inside a book that looks perfectly clean on the dimension that WAS constrained.`,
     followUp: `Would adding more granular sector buckets (sub-industry instead of sector) fix this? (No -- finer industry buckets still classify by business activity, not by return co-movement, so the same gap persists; closing it requires constraining the risk model's own style-factor exposures directly, which is a different set of columns entirely from any industry classification.)`,
   },
+  {
+    id: "qr-portfolio-20261214-stale-price-mismark-gross-exposure",
+    module: "portfolio",
+    title: "Computing this morning's gross exposure from positions still marked at yesterday's close for illiquid names that haven't traded yet overstates or understates leverage before a single order is placed",
+    difficulty: "warmup",
+    question: `Every morning before the market opens, your risk system computes the book's gross exposure as sum(abs(position_shares * last_price)) to check it against the fund's leverage cap. Most names refresh their last_price at the prior close, which is fine. But a few illiquid names in the book didn't trade at all yesterday, so their last_price field still reflects whatever they last traded at, which could be two or three days stale. Can this make your computed gross exposure wrong even though every individual position and price value is, individually, a real number that actually occurred?`,
+    thinking: `The bug isn't any single number being wrong in isolation -- each stale price genuinely was that name's last real trade -- it's that your mark and your position size are now measured as of two different effective dates while every OTHER position in the book is measured as of today's close. If an illiquid name moved meaningfully in the days since its last trade (even with no reported trade to show it), the stale mark either overstates or understates that one position's true current market value, and gross exposure is just a sum over all positions, so the error flows straight through into the book-level number used to check the leverage cap. This matters more than it sounds like it should, because the names most likely to go stale -- small, illiquid, maybe under some stress -- are often exactly the names whose true price has moved the most since they last printed, so the staleness and the size of the mismark aren't independent; they're correlated in the worst direction.`,
+    answer: `Yes -- a stale mark on even one illiquid position means that position's contribution to gross exposure reflects an older effective date than every other position's, and since gross exposure is a sum, the whole book-level number inherits that mismatch. The fix is to flag positions whose last_price is older than some threshold (say, more than one trading day) and either substitute a more current proxy (a correlated liquid peer, a factor-model estimate) or explicitly haircut/flag them in the leverage check, rather than trusting last_price uniformly across every name regardless of how stale it is.`,
+    python: `import pandas as pd
+
+positions = pd.DataFrame({
+    "ticker": ["AAPL", "MSFT", "ILLIQ1", "ILLIQ2"],
+    "shares": [500, 300, 2000, 1500],
+    "last_price": [190.0, 410.0, 8.50, 22.00],
+    "last_trade_date": pd.to_datetime(
+        ["2024-03-04", "2024-03-04", "2024-02-29", "2024-03-01"]
+    ),
+})
+as_of = pd.Timestamp("2024-03-04")
+
+positions["days_stale"] = (as_of - positions["last_trade_date"]).dt.days
+positions["notional"] = (positions["shares"] * positions["last_price"]).abs()
+
+gross_exposure_naive = positions["notional"].sum()
+
+# flag anything more than one trading day stale before trusting it
+# in a leverage check
+stale_mask = positions["days_stale"] > 1
+print(positions.loc[stale_mask, ["ticker", "days_stale", "notional"]])
+print("naive gross exposure:", gross_exposure_naive)
+print("stale notional flagged for review:",
+      positions.loc[stale_mask, "notional"].sum())`,
+    trap: `Assuming the leverage check is safe because every price in the feed is a genuine historical trade with no data-quality issue -- staleness is a timing mismatch between positions, not a bad data value, so a validation that only checks "is this price real" misses it entirely.`,
+    followUp: `Would marking every position at a liquid market-wide proxy price instead of its own last trade fix this? (No -- that substitutes a different, arguably worse error, since it ignores the name's own idiosyncratic move entirely; the better fix is flagging staleness explicitly and using a name-specific proxy or haircut only for the names that actually need it, not replacing every mark wholesale.)`,
+  },
 ];

@@ -4193,4 +4193,40 @@ print(weekly_honest)
     trap: `Assuming a resampled weekly series' index label always corresponds to a real trading session just because it fell on a weekday -- a holiday-shortened week silently substitutes the nearest prior trading day's value without flagging it.`,
     followUp: `Would a left join of this weekly series against a second feed that's genuinely Friday-dated (like an options-expiration series) break here? (Yes -- the join would succeed on matching Friday labels and pair a real Friday value from the second feed against a stand-in Thursday value from this one, with nothing in the join itself signaling the mismatch.)`,
   },
+  {
+    id: "qr-calendars-20261214-custombusinessday-loop-vs-vectorized",
+    module: "calendars",
+    title: "Adding CustomBusinessDay offsets one date at a time in a python loop is dramatically slower than building the same range with date_range -- and it's not just python-loop overhead",
+    difficulty: "core",
+    question: `A teammate needs 500 trading days of settlement dates and writes a loop: start with today, and 500 times do current = current + cbd, where cbd is a CustomBusinessDay built from the NYSE holiday calendar, appending each result to a list. It works but takes several seconds. Using pd.date_range(start=today, periods=500, freq=cbd) instead finishes almost instantly. Why is the loop so much slower, when both approaches are doing "the same" 500 holiday-aware date additions?`,
+    thinking: `CustomBusinessDay isn't a cheap fixed-size timedelta -- each time you add it, pandas has to re-derive which candidate day is a valid business day by checking it against the holiday calendar and weekend mask, and the machinery that builds that holiday-aware comparison from the calendar object carries real per-call overhead that a plain Timedelta doesn't have. Doing that setup once per offset-add, 500 times in a row, pays this overhead 500 separate times. date_range(freq=cbd) does the equivalent work in a fundamentally different way: it generates a candidate range and filters it against the holiday set in one batched pass, so the per-call overhead you were paying 500 times gets paid roughly once. This is the general lesson with pandas offset objects: "same operation, called once vs called in a loop" is almost never actually the same amount of work, because a batched pandas operation can exploit vectorization that a chain of individual calls cannot.`,
+    answer: `CustomBusinessDay's holiday-and-weekend check carries real setup cost on every single add, so doing it 500 times in a python loop pays that cost 500 times over. date_range(freq=cbd) instead generates and validates the whole sequence of candidate dates in one vectorized pass against the holiday calendar, paying roughly that same fixed cost once. The fix is never "loop faster" -- it's recognizing that repeated pandas offset arithmetic in a loop almost always has a direct vectorized equivalent, here date_range, that does the same holiday-aware logic without re-paying setup cost on every iteration.`,
+    python: `import time
+import pandas as pd
+from pandas.tseries.holiday import USFederalHolidayCalendar
+from pandas.tseries.offsets import CustomBusinessDay
+
+cbd = CustomBusinessDay(calendar=USFederalHolidayCalendar())
+start = pd.Timestamp("2024-01-02")
+
+# SLOW: one offset-add per iteration, 500 times
+t0 = time.perf_counter()
+current = start
+loop_dates = []
+for _ in range(500):
+    current = current + cbd
+    loop_dates.append(current)
+loop_elapsed = time.perf_counter() - t0
+
+# FAST: one vectorized call generates and validates all 500 at once
+t0 = time.perf_counter()
+vec_dates = pd.date_range(start=start, periods=500, freq=cbd)
+vec_elapsed = time.perf_counter() - t0
+
+print("loop seconds:", round(loop_elapsed, 3))
+print("vectorized seconds:", round(vec_elapsed, 3))
+print("same end date:", loop_dates[-1] == vec_dates[-1])`,
+    trap: `Assuming the slowdown is generic "python for-loops are slow" overhead and reaching for a faster loop construct (a list comprehension, a while loop) instead of recognizing the real cost is inside CustomBusinessDay's own per-call holiday lookup, which no loop restructuring fixes -- only replacing the repeated offset-add with one batched date_range call does.`,
+    followUp: `Would the same slowdown appear using a plain pd.offsets.BDay() (weekends only, no holiday calendar) in the same loop? (Much less -- BDay's weekend check is cheap arithmetic on the day-of-week with no holiday-calendar lookup involved, so the per-call overhead that dominates CustomBusinessDay mostly disappears; the lesson is specific to calendar-based offsets, not pandas offsets in general.)`,
+  },
 ];

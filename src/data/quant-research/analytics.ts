@@ -4360,4 +4360,43 @@ print("A vs B, SAME window (2022-2024 only):",
     trap: `Treating a Sharpe ratio as if it's a context-free score, like a test grade on a fixed scale, rather than a number that's always conditional on the specific market history it was computed over -- two individually correct Sharpe numbers can still be an invalid comparison when placed side by side.`,
     followUp: `If B's same-window Sharpe still trails A's, does that settle which strategy is better going forward? (No -- it settles which one performed better over that specific realized window, which is still just one sample path; it's evidence, not proof, and B's longer track record surviving additional regimes A has never been tested on is a separate consideration worth weighing alongside the matched-window number, not something the matched comparison erases.)`,
   },
+  {
+    id: "qr-analytics-20261214-transfer-coefficient-constrained-vs-unconstrained",
+    module: "analytics",
+    title: "The transfer coefficient: why a portfolio built from a great signal under real-world constraints can realize a much lower information ratio than the signal's own IC would predict",
+    difficulty: "hard",
+    question: `The Fundamental Law says IR is approximately IC times the square root of breadth -- a signal with IC 0.05 and 200 independent bets a year should give an IR around 0.7. Your live book runs that exact signal with that exact breadth, long-only, with sector caps and a position-size limit, and its realized IR comes in well below 0.7. The signal's IC genuinely measured 0.05 out of sample. What's missing from the simple IC-times-sqrt(breadth) formula, and what single number captures it?`,
+    thinking: `The basic Fundamental Law implicitly assumes you can turn your signal into portfolio weights with NO friction -- the unconstrained optimal portfolio that perfectly scales each name's weight to its forecast, with no long-only floor, no sector cap, no position-size ceiling fighting it. Your real book can't do that: long-only clips every negative-signal name at zero instead of shorting it, sector caps force some high-conviction names down and some low-conviction names up to stay within a bucket, and a position cap flattens your highest-conviction bets exactly where the signal would want to lean hardest. Every one of those constraints bends your actual weights away from the theoretically optimal, signal-proportional weights, and the GAP between "what the signal wants" and "what the constrained optimizer can actually deliver" is exactly what the transfer coefficient (Clarke, de Silva, Thorley) measures: it's the correlation between your constrained portfolio's active weights and the unconstrained optimal weights the same signal would imply, ranging from 1 (no friction at all) down toward 0 (the constraints have mangled the signal almost beyond recognition). The corrected law is IR is approximately TC times IC times sqrt(breadth) -- so a TC of, say, 0.6 explains realizing roughly 60% of the IR the raw IC-and-breadth numbers promised, with nothing wrong with the signal itself.`,
+    answer: `The basic Fundamental Law assumes frictionless implementation; your long-only mandate, sector caps, and position limits all bend your actual weights away from the unconstrained, signal-proportional optimal weights. The transfer coefficient (TC) is the correlation between your actual constrained weights and those unconstrained optimal weights, and the corrected relationship is IR is approximately TC times IC times sqrt(breadth) -- a TC well below 1 means the constraints, not the signal, are responsible for most of the shortfall between predicted and realized IR.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+n_names = 300
+
+# the unconstrained optimal weight the signal alone would imply,
+# proportional to each name's forecast score
+signal_score = rng.normal(0, 1, size=n_names)
+unconstrained_weight = signal_score / np.abs(signal_score).sum()
+
+# the REAL book: long-only (clip negatives to zero), then renormalize,
+# then cap any single name at 1% of the book
+constrained_weight = np.clip(unconstrained_weight, 0, None)
+constrained_weight = constrained_weight / constrained_weight.sum()
+constrained_weight = np.minimum(constrained_weight, 0.01)
+constrained_weight = constrained_weight / constrained_weight.sum()
+
+transfer_coefficient = np.corrcoef(unconstrained_weight, constrained_weight)[0, 1]
+
+ic = 0.05
+breadth = 200
+ir_unconstrained_estimate = ic * np.sqrt(breadth)
+ir_with_transfer_coefficient = transfer_coefficient * ic * np.sqrt(breadth)
+
+print("transfer coefficient:", round(transfer_coefficient, 2))
+print("IR implied by IC and breadth alone:", round(ir_unconstrained_estimate, 2))
+print("IR corrected for implementation constraints:",
+      round(ir_with_transfer_coefficient, 2))`,
+    trap: `Concluding the signal has "decayed" or is somehow weaker live than in research when realized IR undershoots the IC-and-breadth prediction -- if the IC itself still measures the same out of sample, the shortfall is very often sitting entirely in the transfer coefficient, i.e. in how much the implementation constraints are bending the portfolio away from the signal, not in the signal itself.`,
+    followUp: `Would relaxing the position-size cap alone (keeping long-only and sector caps) necessarily raise the transfer coefficient? (Usually yes, since it removes one source of divergence between constrained and unconstrained weights, but not always -- if the position cap wasn't actually binding for most names to begin with, relaxing it changes very little, so the right diagnostic is checking which constraint is binding most often, the same "which constraint is actually binding" logic used elsewhere in portfolio construction.)`,
+  },
 ];

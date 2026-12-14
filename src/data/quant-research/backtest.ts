@@ -4325,4 +4325,48 @@ print("fraction held too short under fixed rule (signal still strong past day 5)
     trap: `Backtesting only the fixed-holding-period version because it's simpler to code, then reporting the result as "the signal's" Sharpe and cost profile -- it's actually the signal-PLUS-this-particular-exit-rule's Sharpe, and a different exit rule on the identical entries can move both numbers meaningfully.`,
     followUp: `How would you isolate how much of the measured Sharpe difference is really about the exit rule versus noise? (Hold the entry signal and universe fixed, run both exit rules over the identical entry dates and identical price history, and compare -- since both backtests share every entry decision, any Sharpe or turnover difference is attributable to the exit rule alone, not to sampling variation from different entries.)`,
   },
+  {
+    id: "qr-backtest-20261214-walkforward-reused-hyperparameters-leak",
+    module: "backtest",
+    title: "A walk-forward backtest that retrains monthly but reuses ONE hyperparameter set chosen by grid-searching the FULL sample still leaks the future into every early retrain, even though the walk-forward structure itself is correct",
+    difficulty: "core",
+    question: `Your walk-forward backtest retrains a model every month on an expanding window, strictly using only data up to that month's cutoff -- textbook walk-forward, no row from the future ever enters any training window. But the model's hyperparameters (say, a regularization strength) were chosen once, up front, by grid-searching which value maximizes performance over the ENTIRE five-year sample, and that one fixed value is then used for every single monthly retrain, including the very first one in month one. Is this still a lookahead bug, even though every individual retrain's walk-forward structure is textbook-correct?`,
+    thinking: `Walk-forward correctness is about which ROWS a model is allowed to train on at each point in time, and that part genuinely is fine here -- month one's model only ever sees month one's data. But a hyperparameter is itself a choice made by a process, and that process -- the full-sample grid search -- was run using information (years two through five's realized performance) that didn't exist yet as of month one. So even though month one's model never directly touches a future ROW of price data, it indirectly benefits from a future-informed CHOICE: whichever regularization strength happens to perform best averaged across the whole five years, including years the month-one retrain couldn't possibly have known about. This is a subtler, second-order lookahead -- not through the data the model trains on, but through the recipe used to configure it -- and it's easy to miss because the walk-forward checklist people usually run ("does any training row postdate its test row") only checks the first kind of leakage, not the second.`,
+    answer: `Yes -- the walk-forward structure of the DATA is correct, but the hyperparameter itself was selected using a full-sample search that implicitly uses years of performance data the earliest retrains couldn't have known about yet. That's a lookahead through the model-selection PROCESS, not through any individual training row. The fix is to re-select hyperparameters inside each walk-forward window too (a nested walk-forward or nested CV, choosing the regularization strength using only data available as of that window's cutoff), not just re-fit the model's weights while holding one globally-chosen hyperparameter fixed throughout.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+months = pd.period_range("2020-01", periods=60, freq="M")
+
+# WRONG: one hyperparameter chosen by scoring the FULL five-year sample,
+# then reused unchanged at every single monthly retrain -- including
+# retrains that happen chronologically before most of that sample existed
+candidate_regs = [0.01, 0.1, 1.0, 10.0]
+full_sample_scores = {reg: rng.normal(0.5, 0.1) for reg in candidate_regs}
+best_reg_full_sample = max(full_sample_scores, key=full_sample_scores.get)
+
+for cutoff_month in months[:3]:
+    # textbook walk-forward on the DATA: train strictly before cutoff_month
+    train_window = months[months < cutoff_month]
+    # but the hyperparameter itself came from a search over ALL 60 months,
+    # most of which postdate this specific retrain's cutoff
+    reg_used = best_reg_full_sample
+    print(cutoff_month, "- training rows available:", len(train_window),
+          "- reg strength used:", reg_used, "(chosen using data through",
+          months[-1], ")")
+
+# RIGHT: re-select the hyperparameter using only data available as of
+# EACH cutoff, nested inside the same walk-forward loop
+for cutoff_month in months[:3]:
+    train_window = months[months < cutoff_month]
+    scores_as_of_cutoff = {
+        reg: rng.normal(0.5, 0.1) for reg in candidate_regs
+    }  # scored using only train_window-available data, not the full sample
+    best_reg_as_of_cutoff = max(scores_as_of_cutoff, key=scores_as_of_cutoff.get)
+    print(cutoff_month, "- reg strength chosen using only data through",
+          cutoff_month, ":", best_reg_as_of_cutoff)`,
+    trap: `Running the standard walk-forward sanity check ("no training row postdates its test row") and treating it as proof the whole pipeline is lookahead-free -- that check only verifies the DATA boundary is respected, and says nothing about whether the hyperparameters, feature list, or any other modeling choice was itself selected using information from outside that boundary.`,
+    followUp: `Does the same issue apply to a FEATURE chosen once via full-sample correlation screening, then used unchanged in every walk-forward retrain? (Yes, identically -- a feature selected because it correlates well with returns over the full five years carries the same future-informed selection bias as a full-sample-tuned hyperparameter, for exactly the same reason.)`,
+  },
 ];

@@ -4432,4 +4432,32 @@ print(panel_good.loc[dates[0]])  # exactly 3 rows, unambiguous`,
     trap: `Treating the quadratic slowdown as the only issue and "fixing" it by just moving pd.concat() outside the loop without also addressing the duplicated per-day index -- the lookups stay silently wrong even after the speed problem is gone.`,
     followUp: `Does the same concat-in-a-loop performance trap apply to a python list's .append() inside a loop? (No -- list.append() is amortized O(1) because lists over-allocate capacity; the O(n^2) behavior is specific to concat()/DataFrame construction re-copying the full underlying array buffer on every call, which is why "accumulate in a list, build the DataFrame once" is the standard fix.)`,
   },
+  {
+    id: "qr-data-20261214-np-where-mixed-dtype-upcast",
+    module: "data",
+    title: "np.where() mixing a numeric branch with a string branch silently upcasts the whole result column to object dtype",
+    difficulty: "warmup",
+    question: `You're building a trade_flag column: df['flag'] = np.where(df['notional'] > 1_000_000, 1, 'small') -- intending a cheap numeric flag you can later sum. Downstream, df['flag'].sum() throws a TypeError. What happened, and what's the fix?`,
+    thinking: `np.where builds one numpy array from two possible values per row, and a numpy array must have one single dtype for its whole buffer -- it can't hold an int in some slots and a string in others the way a Python list can. Because one branch is a string, numpy has to pick a dtype that can represent BOTH an int and a string, and the only dtype that does that without lossy conversion is a generic object dtype, so a value like 1 survives as a plain Python int object sitting inside an object array, not as a numpy numeric type. That's why .sum() fails: there is no vectorized numeric sum over an object array that's secretly mixing ints and strings -- summing tries to add an int to a string somewhere along the way and raises. The fix is to never let the two branches carry different types in the first place -- pick ONE type up front, either two numeric codes or two strings, and use np.where purely for the comparison logic.`,
+    answer: `np.where needs both branches to share one array dtype, and the only common type for an int and a string is Python object -- so the "numeric" value is stored as a plain Python int inside an object array, not a numpy int type, and summing an object column that also contains strings tries to add an int to a string and raises TypeError. Fix: keep both branches the same type, e.g. np.where(cond, 1, 0) for a numeric flag, or np.where(cond, "large", "small") for a label -- never mix the two.`,
+    python: `import numpy as np
+import pandas as pd
+
+df = pd.DataFrame({"notional": [2_000_000, 50_000, 5_000_000]})
+
+# WRONG: one branch is int, the other is str -- forces object dtype
+df["flag_bad"] = np.where(df["notional"] > 1_000_000, 1, "small")
+print(df["flag_bad"].dtype)          # object, not int64
+try:
+    df["flag_bad"].sum()
+except TypeError as e:
+    print("sum failed:", e)          # can't add int + str
+
+# RIGHT: keep both branches numeric
+df["flag_good"] = np.where(df["notional"] > 1_000_000, 1, 0)
+print(df["flag_good"].dtype)         # int64
+print(df["flag_good"].sum())         # 2 -- a real vectorized sum`,
+    trap: `Catching the TypeError at the .sum() call and assuming the bug is in how the sum is computed, instead of checking .dtype right after building the column -- the object dtype is visible immediately if you look, long before anything tries to aggregate it.`,
+    followUp: `Would np.where(cond, 1, np.nan) have the same problem? (No -- int and float are both numeric, so numpy picks float64 for the whole array, with 1 stored as 1.0; it silently upcasts the "1" branch to a float, which is usually fine but worth noticing if you specifically wanted an integer column.)`,
+  },
 ];

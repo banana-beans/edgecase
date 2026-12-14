@@ -4532,4 +4532,46 @@ print(fixed[["date", "eps", "guidance"]])
     trap: `Assuming that because merge_asof is the "point-in-time safe" tool, using it automatically makes every column in the right-hand table correctly timed -- it only makes the JOIN correct relative to whichever single timestamp column you tell it to match on, and a multi-field row can have fields that genuinely need different ones.`,
     followUp: `How would you even find these hidden multi-timestamp fields in a vendor table you didn't build? (Diff successive historical snapshots of the same reported quarter pulled weeks apart -- any column whose value changes between snapshots without a new row being added is a field with its own later true as-of date hiding behind the row's single documented timestamp.)`,
   },
+  {
+    id: "qr-pit-20261214-feature-store-intraday-last-update-not-point-in-time",
+    module: "pit",
+    title: "A feature store that updates a value multiple times intraday, read back with a plain groupby('date').last(), grabs the END-of-day update, not whatever was actually known before your signal's decision time that morning",
+    difficulty: "core",
+    question: `Your feature store writes a consensus_eps_estimate row every time an analyst revises their estimate, timestamped to the second. On a given day, three different analysts revise the number: once at 7:45am, once at 11:20am, and once at 3:50pm. Your backtest's daily pipeline reads the feature store with df.groupby(['ticker','date']).last() to get "today's" consensus estimate, then joins it onto a signal that fires every morning at 9:00am. What's wrong with that read, and is it a problem with the feature store or with the read?`,
+    thinking: `groupby().last() within a day answers "what was the most recent row for this (ticker, date) group," and because the rows are already sorted by timestamp when they're loaded, "most recent in the group" means the LAST update of the whole trading day -- 3:50pm here -- regardless of when your signal actually needs the value. Your signal decides at 9:00am, so the only estimate it could possibly have known about is the 7:45am revision; the 11:20am and 3:50pm revisions are both still in the future relative to the decision. This isn't a bug in the feature store at all -- the store is doing exactly its job, faithfully recording every update with its real timestamp. The bug is entirely in the READ: last() per calendar day is a convenience aggregation that implicitly assumes "one row per day" is the right granularity, when the actual correct operation is an as-of lookup against your signal's specific decision timestamp (9:00am), not against the day's final state. Any feature that updates more than once a day needs its read keyed off the consumer's decision time, not off a daily groupby.`,
+    answer: `It's a read bug, not a feature-store bug -- the store correctly timestamps every revision, but groupby(['ticker','date']).last() collapses the whole day down to its FINAL update (3:50pm), while a 9:00am signal could only ever have known the 7:45am revision. The fix is an as-of join (merge_asof with direction="backward") against the signal's actual decision timestamp, not a per-day last(), for any feature that can update more than once within a trading day.`,
+    python: `import pandas as pd
+
+revisions = pd.DataFrame({
+    "ticker": ["XYZ"] * 3,
+    "ts": pd.to_datetime([
+        "2024-03-04 07:45:00",
+        "2024-03-04 11:20:00",
+        "2024-03-04 15:50:00",
+    ]),
+    "consensus_eps": [2.10, 2.15, 2.08],
+})
+
+# WRONG: collapses the whole day to its final update, regardless of
+# when the signal actually needed the value
+daily_last = revisions.assign(date=revisions["ts"].dt.date).groupby(
+    ["ticker", "date"]
+)["consensus_eps"].last()
+print("naive daily last():", daily_last.iloc[0])   # 2.08 -- the 3:50pm print
+
+# RIGHT: as-of join against the signal's own 9:00am decision timestamp
+decisions = pd.DataFrame({
+    "ticker": ["XYZ"],
+    "decision_ts": pd.to_datetime(["2024-03-04 09:00:00"]),
+})
+pit_correct = pd.merge_asof(
+    decisions.sort_values("decision_ts"),
+    revisions.sort_values("ts"),
+    left_on="decision_ts", right_on="ts",
+    by="ticker", direction="backward",
+)
+print("point-in-time correct:", pit_correct["consensus_eps"].iloc[0])  # 2.10 -- 7:45am print`,
+    trap: `Assuming that because the feature store already stamps every row with a real timestamp, reading it with ANY aggregation is automatically point-in-time safe -- correct timestamps on the source data guarantee nothing about a read that throws away all but the last one per day.`,
+    followUp: `Would this bug show up in a backtest that only ever trades once a day, at the close? (It still can, just less severely -- a close-time decision should use the as-of value at the close, which might legitimately BE the day's last update, but only if no revision lands between the close and whenever the feature store's "today" boundary actually falls; the safe habit is always as-of-joining to the real decision timestamp rather than ever assuming daily granularity matches your trading frequency.)`,
+  },
 ];

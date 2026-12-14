@@ -4406,4 +4406,38 @@ print(audit_trail.loc[restated.index])`,
     trap: `Treating "no corporate action recorded on that date" as proof the old value must have been wrong and the new pull is simply more accurate -- restatement can go either direction, and without knowing WHY it changed you can't tell which pull (if either) is right.`,
     followUp: `How would this interact with a backtest whose results you already reported? (Any derived feature or P&L number computed from the old pull is now technically stale relative to the vendor's current data -- which is exactly why saving the raw pull with its timestamp matters, so a restated result can be explained by pointing at the specific input that moved, instead of looking like an unreproducible backtest.)`,
   },
+  {
+    id: "qr-cleaning-20261214-spinoff-fractional-share-cash-in-lieu",
+    module: "cleaning",
+    title: "A spin-off's fractional-share remainder gets cash-settled -- omitting that cash-in-lieu payment from a total-return reconstruction understates what shareholders actually received",
+    difficulty: "hard",
+    question: `Company X spins off division Y, distributing 0.25 shares of Y for every share of X held. A shareholder with 100 shares of X is entitled to 25.0 shares of Y -- clean. But most real distribution ratios don't land on a whole number for an arbitrary share count, and exchanges don't issue fractional shares: any fractional remainder is instead paid out as cash, at Y's opening price, to the shareholder who held the fraction. If you reconstruct this spin-off's total return by crediting only "shares of Y received," what number do you get wrong, and for which shareholders is the error worst?`,
+    thinking: `The distribution ratio applied to each shareholder's own holding is what actually determines whether they end up with a whole number of Y shares or a fraction, and that depends on the shareholder's own share count, not just the ratio -- a holder of 100 shares at a 0.25 ratio gets a clean 25.0 shares with nothing left over, but a holder of 97 shares gets 24.25 shares, and the 0.25-share remainder isn't distributed as part of a share; it's cashed out at Y's first trade price and paid to that specific shareholder as cash, not stock. If your total-return reconstruction only tracks "shares of Y received" and silently floors or drops the fractional remainder instead of adding its cash value back in, every shareholder whose holding doesn't divide evenly by the inverse of the ratio loses that cash-in-lieu amount from their computed return, even though they genuinely received it. The error is proportionally worst for small, odd-lot holders, where the fractional remainder is a larger share of their total position -- exactly the accounts a backtest assuming round, "clean" position sizes is most likely to mishandle.`,
+    answer: `The cash-in-lieu payment for the fractional remainder is real value the shareholder received, priced at Y's distribution-date opening trade -- dropping it (by flooring fractional shares to whole shares) understates total return, and the understatement is proportionally largest for holders whose position size doesn't divide evenly by the inverse distribution ratio, since their fractional remainder is a bigger share of their total holding. A correct reconstruction adds shares_received = floor(holding * ratio) worth of Y stock plus (holding * ratio - shares_received) * Y's first trade price in cash.`,
+    python: `import math
+
+def spinoff_total_value(holding_shares: float, ratio: float, y_open_price: float) -> dict:
+    # exact entitlement before rounding to a whole share count
+    entitled = holding_shares * ratio
+    whole_shares = math.floor(entitled)
+    fractional_remainder = entitled - whole_shares
+    cash_in_lieu = fractional_remainder * y_open_price
+    return {
+        "whole_shares_of_y": whole_shares,
+        "cash_in_lieu": round(cash_in_lieu, 2),
+        "total_value_received": whole_shares * y_open_price + cash_in_lieu,
+    }
+
+# 100 shares divides evenly at a 0.25 ratio -- no cash-in-lieu at all
+print(spinoff_total_value(100, 0.25, y_open_price=40.0))
+
+# 97 shares leaves a 0.25-share remainder, cashed out at Y's open price
+result = spinoff_total_value(97, 0.25, y_open_price=40.0)
+print(result)
+# a shares-only reconstruction stops here and misses real value this
+# specific shareholder was actually paid
+print("value missed by a shares-only reconstruction:", result["cash_in_lieu"])`,
+    trap: `Assuming the distribution ratio alone determines whether any cash-in-lieu exists -- it depends on each shareholder's own position size relative to the inverse of the ratio, so a backtest using one "representative" round lot can show zero fractional remainder while real accounts holding odd lots receive meaningful cash-in-lieu that a position-size-agnostic reconstruction never generates.`,
+    followUp: `Would a backtest that always sizes positions in round lots (multiples of 100 shares) ever actually encounter this issue? (It still can, because the PRODUCT of the round lot and the distribution ratio is what has to divide evenly, not the lot size alone -- 100 shares times a 0.33 ratio still leaves a fractional remainder depending on the exact ratio's decimal precision, so even clean round-lot backtests need to handle cash-in-lieu unless the ratio itself happens to be a tidy fraction.)`,
+  },
 ];

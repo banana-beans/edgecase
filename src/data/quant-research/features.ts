@@ -4489,4 +4489,37 @@ print(df[["subindustry", "group_for_neutral", "factor", "neutral"]])
     trap: `Checking only the TOTAL number of distinct groups in the universe and concluding the grouping is fine, without ever checking the per-day, per-group row count -- a sector can have plenty of names overall while still having very few names on days the universe filter happens to exclude most of them (illiquid names, recent IPOs not yet eligible, names mid-corporate-action).`,
     followUp: `Would widening the group (sub-industry up to sector) always fix this? (It raises the average group size, but it also pools together businesses that may not actually share the same risk drivers, trading off neutralization statistical stability against neutralization economic relevance -- there's no group level that's simultaneously always large and always homogeneous.)`,
   },
+  {
+    id: "qr-features-20261214-sparse-coverage-daily-zscore-scale",
+    module: "features",
+    title: "Z-scoring a sparsely-covered alt-data sentiment feature each day gives it a wildly different absolute scale from one day to the next, for reasons that have nothing to do with sentiment changing",
+    difficulty: "warmup",
+    question: `You've built a daily news-sentiment score for each stock, but on any given day only the handful of names with fresh news actually get a real value -- everything else is NaN. A teammate cross-sectionally z-scores the feature each day (mean 0, std 1 across whatever names have a value that day), same as every other feature in the pipeline. Why does this particular feature behave worse under that treatment than a price-based feature like momentum does?`,
+    thinking: `Z-scoring assumes the cross-section you're standardizing against is roughly the same population and roughly the same sample size every day, which is approximately true for a price-based feature like momentum -- essentially every liquid name has a price every day, so the mean and std it's measured against are stable samples of a consistent universe. Sentiment coverage breaks that assumption at the root: some days 400 names have fresh news, other days only 15 do, and the z-score's std is estimated from whatever tiny or huge sample happens to have coverage that day, not from a fixed reference population. A std estimated from 15 noisy sentiment scores is itself a noisy, unstable number, so dividing by it on a low-coverage day can blow up an otherwise-ordinary raw sentiment value into an extreme z-score purely because the denominator was poorly estimated that day -- the same raw sentiment reading could land near 0 on a heavy-news day and near plus or minus 3 on a quiet one, with the stock's actual news having changed nothing. The fix isn't a different normalization formula; it's recognizing that per-day cross-sectional stats computed on a tiny, variable-size sample are themselves the noise source, and either requiring a minimum daily coverage count before trusting the z-score, or standardizing against a rolling historical distribution of this feature's own values instead of that day's thin cross-section.`,
+    answer: `Price-based features standardize against a large, stable daily population, so the mean and std are well-estimated every day. A sparsely-covered alt-data feature's daily cross-section can shrink to a handful of names, and a std estimated from a handful of noisy values is itself unstable -- dividing by it on a low-coverage day can turn an ordinary raw score into an extreme z-score purely from a badly-estimated denominator, with nothing about the actual sentiment having changed. Guard with a minimum-coverage threshold before trusting the daily z-score, or standardize against the feature's own rolling historical distribution instead of that day's thin cross-section.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+dates = pd.date_range("2024-01-01", periods=3, freq="D")
+
+# day 1: wide coverage, stable std. day 2: thin coverage, noisy std.
+coverage = {dates[0]: 400, dates[1]: 15, dates[2]: 400}
+rows = []
+for d, n in coverage.items():
+    raw_scores = rng.normal(loc=0.1, scale=1.0, size=n)  # same true process every day
+    rows.append(pd.DataFrame({"date": d, "raw_sentiment": raw_scores}))
+panel = pd.concat(rows, ignore_index=True)
+
+def zscore(group):
+    return (group - group.mean()) / group.std(ddof=0)
+
+panel["z"] = panel.groupby("date")["raw_sentiment"].transform(zscore)
+
+# same underlying data-generating process every day, but the thin-coverage
+# day's z-scores land on a very different scale purely from sample size
+print(panel.groupby("date")["z"].agg(["std", "max"]))`,
+    trap: `Diagnosing an extreme z-score on a given day as "the market reacting strongly to real news" when it's actually an artifact of that day's coverage count -- the raw sentiment score itself might be perfectly ordinary, and only the thin daily sample made its z-score look extreme.`,
+    followUp: `Would requiring a minimum of, say, 50 names covered before emitting a z-score that day fully fix this? (It removes the worst cases but trades one problem for another -- on days just above the threshold the std is still noisier than on a 400-name day, so the scale instability is reduced, not eliminated, which is why standardizing against the feature's own historical distribution is often the more robust fix than any fixed daily coverage cutoff.)`,
+  },
 ];

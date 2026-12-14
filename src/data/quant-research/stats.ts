@@ -4572,4 +4572,43 @@ print(f"IC over stop-loss survivors only: {ic_survivors_only:.3f}")
     trap: `Reasoning that excluding stopped-out days is fine because "the stop-loss already happened, so those returns aren't realistic anyway" -- that confuses the P&L calculation (where the stop-loss genuinely did cap the realized loss) with the forecast-quality calculation (where the signal's prediction for that day is still a real data point about how good the signal is).`,
     followUp: `Would the same bias appear if you instead excluded days with missing or halted price data from the IC calculation? (Only if the missingness itself is correlated with the forward return outcome -- a halt right before a bad earnings surprise is not a random omission either, so the same "is the filter outcome-dependent" question applies to any exclusion rule, not just stop-losses.)`,
   },
+  {
+    id: "qr-stats-20261214-row-level-split-leaks-cross-sectional-correlation",
+    module: "stats",
+    title: "A random train/test split by ROW leaks information through same-day cross-sectional correlation, even with zero time-based lookahead in the split itself",
+    difficulty: "hard",
+    question: `You're validating a cross-sectional model on panel data (date x ticker rows). To avoid the classic time-series leak, you're careful to split by DATE -- train on dates before a cutoff, test strictly after. A colleague instead splits at the ROW level: randomly assign 80% of all (date, ticker) rows to train and 20% to test, with every date represented on both sides. No test row's date is ever chronologically before a train row's date, so by the usual time-leakage check, nothing looks wrong. Why is this still a leak?`,
+    thinking: `The time-leakage check you're running -- "is any test row chronologically before a train row" -- only catches leakage that flows through TIME. Here every date appears in both train and test, so there's no row that's literally from the future relative to any other row; the leak is a different mechanism entirely. On most trading days, a huge fraction of a stock's return is driven by a common market-wide or sector-wide move -- the thing factor models call systematic risk -- so many tickers on the SAME date move together. If 80% of March 4th's names are in train and 20% are in test, a model with any capacity to pick up on that day's shared market-wide shock (even indirectly, through features correlated with it) effectively gets to see a noisy sample of "what March 4th actually did" during training, then gets tested on more rows from that exact same realized day. That's not the model learning anything general about your signal; it's partially memorizing the realized outcome of specific dates it was never supposed to have fully seen, through its train-side siblings. The fix has to split at the DATE level, not the row level, precisely because the unit that needs to be held out is "an entire realized market day," not an individual (date, ticker) observation that happens to share a date with observations the model already trained on.`,
+    answer: `The time-order check only catches leakage that flows through chronology, but this leak flows through cross-sectional correlation within the same date -- most tickers share exposure to that day's common market move, so if 80% of a date's rows are in train, the model has effectively already seen a noisy sample of what that specific day actually did before being tested on the other 20% of the same day. No test row is from the future, but the test set still isn't a genuine out-of-sample realization. The fix is to split by date (or by a date-blocked k-fold), never by individual row, so an entire day is either fully in train or fully held out.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+dates = pd.date_range("2024-01-01", periods=5, freq="D")
+tickers = [f"T{i}" for i in range(50)]
+
+rows = []
+for d in dates:
+    market_shock = rng.normal(0, 1)          # one shared shock per date
+    idio = rng.normal(0, 1, size=len(tickers))  # independent per name
+    ret = 0.8 * market_shock + 0.2 * idio
+    rows.append(pd.DataFrame({"date": d, "ticker": tickers, "ret": ret}))
+panel = pd.concat(rows, ignore_index=True)
+
+# WRONG: random row-level split puts some of EVERY date's shared shock
+# into train, leaking that date's realized outcome into the test rows
+# that share the same date
+row_level_test = panel.sample(frac=0.2, random_state=1)
+shared_dates = row_level_test["date"].isin(panel["date"].unique())
+print("row-level test rows share a date with train rows:", shared_dates.all())
+
+# RIGHT: hold out whole dates -- no date appears on both sides
+test_dates = dates[-1:]
+date_level_test = panel[panel["date"].isin(test_dates)]
+date_level_train = panel[~panel["date"].isin(test_dates)]
+print("any overlapping dates:",
+      bool(set(date_level_test["date"]) & set(date_level_train["date"])))`,
+    trap: `Checking only "is any test observation chronologically earlier than a train observation" and concluding the split is safe once that's false -- that check catches time-based lookahead specifically, and says nothing about cross-sectional leakage through shared same-day market moves, which is a completely separate failure mode with its own separate fix.`,
+    followUp: `Does the same risk apply to a model trained across MULTIPLE independent markets (say, US and Japan equities) if you split by row across both? (Less severely between markets with low correlation to each other, but it still fully applies WITHIN each market's own dates -- splitting by row still leaks the US market's March 4th outcome into a US test row from the same date, even if Japan's dates are unaffected by it.)`,
+  },
 ];
