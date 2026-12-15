@@ -4369,4 +4369,33 @@ for cutoff_month in months[:3]:
     trap: `Running the standard walk-forward sanity check ("no training row postdates its test row") and treating it as proof the whole pipeline is lookahead-free -- that check only verifies the DATA boundary is respected, and says nothing about whether the hyperparameters, feature list, or any other modeling choice was itself selected using information from outside that boundary.`,
     followUp: `Does the same issue apply to a FEATURE chosen once via full-sample correlation screening, then used unchanged in every walk-forward retrain? (Yes, identically -- a feature selected because it correlates well with returns over the full five years carries the same future-informed selection bias as a full-sample-tuned hyperparameter, for exactly the same reason.)`,
   },
+  {
+    id: "qr-backtest-20261215-monthly-turnover-understates-gross-trading",
+    module: "backtest",
+    title: "Computing turnover from month-end weight differences misses intramonth round trips, understating true trading activity and its cost",
+    difficulty: "hard",
+    question: `Your monthly-rebalanced long-short backtest computes turnover as sum(abs(weight_this_month - weight_last_month)) and charges cost proportional to that. A teammate points out the live book's actual trading costs have been running noticeably higher than the backtest predicts, even though the rebalance schedule matches. What's the gap, and why does it only show up for certain names?`,
+    thinking: `A weight DIFFERENCE between two rebalance dates only captures the NET change in position -- if a name was bought mid-month on a tactical signal and then sold back down before month-end for an unrelated reason, or hit and released from a risk limit, the start-of-month and end-of-month weights can look nearly identical even though real shares were bought and later sold in between. Month-end-to-month-end weight diffs are blind to any trading that nets out within the measurement window, by construction -- they can only ever see the NET of all intramonth activity, never the GROSS. A backtest that only computes weights at rebalance dates and diffs them has no visibility into what happened between those snapshots, so it systematically understates turnover and cost for any strategy or risk-management layer that trades at all between scheduled rebalances -- which is most real books, since stop-losses, risk limits, and corporate actions don't wait for the next rebalance date.`,
+    answer: `Weight differences between rebalance dates only capture the NET change in position, never the GROSS trading that happened in between -- a name bought and later sold back down within the same month nets to roughly zero weight change but still paid real trading costs twice. The backtest needs to track every intramonth trade, from stops, risk limits, or any other intra-period logic, not just diff snapshots taken once a month, or it will systematically understate turnover and cost.`,
+    python: `import pandas as pd
+
+# weights recorded only at rebalance dates -- what the naive backtest sees
+month_start = pd.Series({"AAPL": 0.05, "MSFT": 0.03})
+month_end = pd.Series({"AAPL": 0.05, "MSFT": 0.03})   # looks unchanged!
+
+naive_turnover = (month_end - month_start).abs().sum()
+print(naive_turnover)  # 0.0 -- naive backtest thinks nothing traded
+
+# what actually happened intramonth: a stop-loss cut AAPL to zero,
+# then it was re-bought back to the same weight before month-end
+intramonth_trades = [
+    {"name": "AAPL", "weight_change": -0.05},  # stop-loss trim
+    {"name": "AAPL", "weight_change": 0.05},   # re-entry
+]
+true_gross_turnover = sum(abs(t["weight_change"]) for t in intramonth_trades)
+print(true_gross_turnover)  # 0.10 -- real trading the month-end diff can't see
+print("naive:", naive_turnover, "true gross:", true_gross_turnover)`,
+    trap: `Treating the absence of a weight change between rebalance snapshots as proof nothing happened -- any trading rule that can act between scheduled rebalances, such as stops, risk limits, or hedges, creates gross turnover a snapshot-diff method is structurally blind to.`,
+    followUp: `Would computing turnover from DAILY weight diffs instead of monthly fix it? (Mostly -- daily diffs catch intramonth round trips as long as the position is still held at end of day; it still misses a buy and sell that both happen within the SAME day, which needs trade-level, not weight-level, accounting to capture completely.)`,
+  },
 ];

@@ -4440,4 +4440,29 @@ print("value missed by a shares-only reconstruction:", result["cash_in_lieu"])`,
     trap: `Assuming the distribution ratio alone determines whether any cash-in-lieu exists -- it depends on each shareholder's own position size relative to the inverse of the ratio, so a backtest using one "representative" round lot can show zero fractional remainder while real accounts holding odd lots receive meaningful cash-in-lieu that a position-size-agnostic reconstruction never generates.`,
     followUp: `Would a backtest that always sizes positions in round lots (multiples of 100 shares) ever actually encounter this issue? (It still can, because the PRODUCT of the round lot and the distribution ratio is what has to divide evenly, not the lot size alone -- 100 shares times a 0.33 ratio still leaves a fractional remainder depending on the exact ratio's decimal precision, so even clean round-lot backtests need to handle cash-in-lieu unless the ratio itself happens to be a tidy fraction.)`,
   },
+  {
+    id: "qr-cleaning-20261215-split-unadjusted-volume-dollar-volume",
+    module: "cleaning",
+    title: "A rolling dollar-volume universe filter blends two different scales across a stock split if volume isn't adjusted the same way price is",
+    difficulty: "core",
+    question: `You screen for a liquid universe using a 20-day rolling average of price times volume. A stock does a 4-for-1 split mid-window. Even though nothing about the company's actual liquidity changed, your rolling dollar-volume number jumps around that date. Why, and how do you fix the feature?`,
+    thinking: `Dollar volume is price times share volume, and a split changes BOTH inputs in offsetting directions on the real tape -- price drops by the split ratio and share volume rises by roughly the same ratio, so true dollar-traded-value is continuous through the split. The usual bug is that your pipeline adjusts historical PRICE for the split, which is standard practice so returns compute correctly, but leaves historical VOLUME unadjusted, or adjusts it on a different schedule. Once one side is adjusted and the other isn't, adjusted_price times raw_volume is off by roughly the split ratio on one side of the window, which produces exactly the kind of visible jump you're seeing with no real liquidity event behind it. The fix is making sure volume gets the inverse of whatever factor was applied to price, pulled from the same corporate-actions table every time.`,
+    answer: `Price and share volume both get rescaled by a stock split, in opposite directions, so true dollar volume should be continuous across it -- the jump means price was split-adjusted but volume wasn't (or vice versa). Fix by applying the INVERSE of the price adjustment factor to historical volume from the same corporate-actions table, so price times volume stays apples-to-apples across the split date.`,
+    python: `import pandas as pd
+
+dates = pd.date_range("2026-06-01", periods=6, freq="D")
+# split happens after day 3: price halves (2-for-1), raw volume doubles on the tape
+raw_price = pd.Series([100, 101, 99, 50, 51, 49], index=dates)
+raw_volume = pd.Series([1_000, 1_050, 980, 2_020, 2_000, 1_960], index=dates)
+split_factor = pd.Series([2, 2, 2, 1, 1, 1], index=dates)  # price-adjustment factor
+
+adj_price = raw_price / split_factor               # standard: make price continuous
+wrong_dollar_vol = adj_price * raw_volume           # BUG: volume never adjusted
+right_dollar_vol = adj_price * (raw_volume * split_factor)  # inverse factor on volume too
+
+print(wrong_dollar_vol.round(0).tolist())  # jumps -- pre-split days read as half the real value
+print(right_dollar_vol.round(0).tolist())  # smooth -- true traded value across the split`,
+    trap: `Noticing the jump and "fixing" it with an ad hoc smoothing or outlier clip on the dollar-volume series itself, instead of tracing it back to the corporate-actions adjustment pipeline -- the clip hides a real scale error rather than correcting it.`,
+    followUp: `Does this same bug affect shares-outstanding-based features like market cap? (Yes, in the mirror-image direction -- shares outstanding also jumps at a split, so a market-cap feature needs the same split factor applied consistently, or price times shares outstanding shows the same kind of artificial discontinuity.)`,
+  },
 ];

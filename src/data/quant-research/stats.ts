@@ -4611,4 +4611,36 @@ print("any overlapping dates:",
     trap: `Checking only "is any test observation chronologically earlier than a train observation" and concluding the split is safe once that's false -- that check catches time-based lookahead specifically, and says nothing about cross-sectional leakage through shared same-day market moves, which is a completely separate failure mode with its own separate fix.`,
     followUp: `Does the same risk apply to a model trained across MULTIPLE independent markets (say, US and Japan equities) if you split by row across both? (Less severely between markets with low correlation to each other, but it still fully applies WITHIN each market's own dates -- splitting by row still leaks the US market's March 4th outcome into a US test row from the same date, even if Japan's dates are unaffected by it.)`,
   },
+  {
+    id: "qr-stats-20261215-lo-sharpe-standard-error-autocorrelation",
+    module: "stats",
+    title: "A reported Sharpe ratio needs its own standard error -- and the naive formula overstates confidence when daily returns are autocorrelated",
+    difficulty: "hard",
+    question: `You backtest two strategies: Strategy A has a Sharpe of 1.8 computed from i.i.d.-looking daily returns; Strategy B also has a Sharpe of 1.8, but its daily returns have meaningful positive autocorrelation, common in illiquid or infrequently-marked assets. Should you trust both Sharpe ratios equally?`,
+    thinking: `The textbook standard error for a sample Sharpe ratio, roughly sqrt((1 + 0.5*SR^2) / n), assumes the underlying returns are i.i.d. -- independent draws with no memory from one day to the next. Positive autocorrelation means the series has effectively fewer independent observations than its raw day count suggests, because each new day's return is partly predictable from the last one, so it carries less NEW information than a truly independent draw would. Lo (2002) derived the correction: the autocorrelation-adjusted standard error scales up the naive one using the sum of the return series's own autocorrelations at increasing lags, and the more positive that autocorrelation, the bigger the inflation. Practically, Strategy B's 1.8 Sharpe is a noisier estimate than Strategy A's identical-looking 1.8 -- same point estimate, visibly wider confidence interval -- which matters directly for deciding whether two strategies' Sharpes are even statistically distinguishable.`,
+    answer: `No -- the naive Sharpe standard error formula assumes i.i.d. returns, and positive autocorrelation means fewer effectively-independent observations than the raw sample size implies, so the true uncertainty is larger than the naive formula shows. Lo (2002)'s autocorrelation-adjusted standard error inflates the naive one using the return series's own autocorrelation structure, so two strategies with an identical point-estimate Sharpe of 1.8 can have very different confidence intervals once one of them has autocorrelated returns.`,
+    python: `import numpy as np
+
+def sharpe_se_naive(sharpe: float, n: int) -> float:
+    # textbook i.i.d. formula -- ignores any autocorrelation in returns
+    return np.sqrt((1 + 0.5 * sharpe ** 2) / n)
+
+def sharpe_se_lo(sharpe: float, n: int, autocorrs: np.ndarray) -> float:
+    # Lo (2002): inflate the naive SE using the sum of lag-k autocorrelations,
+    # each downweighted by how many lags remain -- a Newey-West-style correction
+    q = len(autocorrs)
+    correction = 1 + 2 * sum((1 - (k + 1) / q) * autocorrs[k] for k in range(q))
+    return sharpe_se_naive(sharpe, n) * np.sqrt(correction)
+
+n = 756  # roughly 3 years of daily data
+sharpe = 1.8
+
+se_a = sharpe_se_naive(sharpe, n)                                       # i.i.d. strategy
+se_b = sharpe_se_lo(sharpe, n, autocorrs=np.array([0.3, 0.15, 0.05]))   # autocorrelated
+
+print(round(se_a, 3))  # naive SE -- same formula either way if you ignore autocorrelation
+print(round(se_b, 3))  # meaningfully larger -- B's 1.8 is a noisier estimate than A's`,
+    trap: `Comparing two Sharpe ratios as if the point estimate alone settles which strategy is better, without asking whether either number's confidence interval is even narrow enough to distinguish it from the other, or from zero.`,
+    followUp: `Why would an illiquid asset's returns be autocorrelated in the first place? (Infrequent or stale marking -- if a position's price only gets updated every few days, a big move gets smeared across the days until the next real mark, creating smoothing-induced autocorrelation that's an artifact of the marking process, not real return predictability.)`,
+  },
 ];

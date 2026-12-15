@@ -4399,4 +4399,32 @@ print("IR corrected for implementation constraints:",
     trap: `Concluding the signal has "decayed" or is somehow weaker live than in research when realized IR undershoots the IC-and-breadth prediction -- if the IC itself still measures the same out of sample, the shortfall is very often sitting entirely in the transfer coefficient, i.e. in how much the implementation constraints are bending the portfolio away from the signal, not in the signal itself.`,
     followUp: `Would relaxing the position-size cap alone (keeping long-only and sector caps) necessarily raise the transfer coefficient? (Usually yes, since it removes one source of divergence between constrained and unconstrained weights, but not always -- if the position cap wasn't actually binding for most names to begin with, relaxing it changes very little, so the right diagnostic is checking which constraint is binding most often, the same "which constraint is actually binding" logic used elsewhere in portfolio construction.)`,
   },
+  {
+    id: "qr-analytics-20261215-rolling-sharpe-window-outlier-rolloff",
+    module: "analytics",
+    title: "A rolling 12-month Sharpe ratio can jump sharply on a day nothing happened, just because an old outlier return finally rolled out of the window",
+    difficulty: "warmup",
+    question: `You're charting a strategy's rolling 252-day Sharpe ratio. On a completely quiet trading day with a tiny, unremarkable return, the rolling Sharpe jumps noticeably. Nothing newsworthy happened today -- so why did the chart move?`,
+    thinking: `A rolling-window statistic depends on the ENTIRE window, not just the day you just added -- it's computed fresh from all 252 days currently inside the window, and every day the window slides forward by one, it also drops the oldest day off the back. If that departing day was itself an outlier, a big win or a sharp loss from a year ago, removing it from the mean and standard deviation calculation can move the Sharpe ratio by more than today's ordinary return possibly could on its own -- the chart isn't reacting to today, it's reacting to the ABSENCE of a day from a year ago. This is worth recognizing on sight, because it's easy to misread a rolling-Sharpe jump as "something changed about the strategy today" when the real story is "the window's composition changed," and the two call for completely different reactions -- one needs investigation, the other doesn't.`,
+    answer: `A rolling window's statistic depends on every day still inside it, including the oldest day about to drop off -- if that departing day was a big outlier return from a year ago, removing it from the mean/std calculation can shift the Sharpe ratio more than today's ordinary return ever could. The jump reflects a changed window composition, not a changed strategy, and checking what fell OFF the back of the window, not just what was added, is the first thing to look at before concluding anything changed today.`,
+    python: `import pandas as pd
+import numpy as np
+
+rng = np.random.default_rng(1)
+n = 300
+returns = pd.Series(rng.normal(0.0005, 0.01, n))
+returns.iloc[20] = -0.15   # one large outlier loss, 20 days into the series
+
+rolling_sharpe = (
+    returns.rolling(252).mean() / returns.rolling(252).std() * np.sqrt(252)
+)
+
+# the day the outlier is still INSIDE the 252-day window vs the day it just left it
+still_inside = rolling_sharpe.iloc[271]   # window = days [20, 271], outlier included
+just_dropped = rolling_sharpe.iloc[272]   # window = days [21, 272], outlier excluded
+
+print(round(still_inside, 2))  # lower -- the outlier is dragging the window's Sharpe down
+print(round(just_dropped, 2))  # noticeably higher -- same day's actual return, no news`,
+    trap: `Investigating today's trading activity or news for an explanation when a rolling Sharpe chart jumps, without first checking whether the move is explained entirely by which day fell off the back end of the window.`,
+  },
 ];

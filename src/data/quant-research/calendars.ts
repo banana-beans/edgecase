@@ -4229,4 +4229,28 @@ print("same end date:", loop_dates[-1] == vec_dates[-1])`,
     trap: `Assuming the slowdown is generic "python for-loops are slow" overhead and reaching for a faster loop construct (a list comprehension, a while loop) instead of recognizing the real cost is inside CustomBusinessDay's own per-call holiday lookup, which no loop restructuring fixes -- only replacing the repeated offset-add with one batched date_range call does.`,
     followUp: `Would the same slowdown appear using a plain pd.offsets.BDay() (weekends only, no holiday calendar) in the same loop? (Much less -- BDay's weekend check is cheap arithmetic on the day-of-week with no holiday-calendar lookup involved, so the per-call overhead that dominates CustomBusinessDay mostly disappears; the lesson is specific to calendar-based offsets, not pandas offsets in general.)`,
   },
+  {
+    id: "qr-calendars-20261215-bdate-range-weekmask-non-western",
+    module: "calendars",
+    title: "pd.bdate_range's default Monday-Friday weekmask is wrong for exchanges whose weekend isn't Saturday-Sunday",
+    difficulty: "warmup",
+    question: `You're building a trading calendar for the Saudi exchange (Tadawul), which trades Sunday through Thursday -- Friday and Saturday are the weekend. You call pd.bdate_range(start, end) and get a calendar with Mondays through Fridays. What's wrong, and how do you fix it without hand-building a date list?`,
+    thinking: `bdate_range's default business-day frequency ('B') hardcodes a Monday-Friday weekmask baked in from Western market convention -- it has no idea which country or exchange you're modeling, it's just "5 days on, 2 days off starting Monday." For any market where the weekend isn't Saturday/Sunday, that default is simply the wrong set of days, silently -- no error, just dates that don't correspond to real trading days. The fix is pandas' CustomBusinessDay with an explicit weekmask string, letting you specify exactly which weekdays count as business days, independent of the Western convention, and you can layer exchange-specific holidays on top of it the same way you would for any other calendar.`,
+    answer: `bdate_range's default 'B' frequency assumes a Monday-Friday business week, which is a Western convention, not something pandas adapts per exchange. For a Sunday-Thursday market like Tadawul, use CustomBusinessDay(weekmask="Sun Mon Tue Wed Thu") as the freq, instead of relying on bdate_range's hardcoded weekmask.`,
+    python: `import pandas as pd
+from pandas.tseries.offsets import CustomBusinessDay
+
+start, end = "2026-06-01", "2026-06-14"
+
+# WRONG: bdate_range's 'B' freq hardcodes Mon-Fri, regardless of exchange
+wrong = pd.bdate_range(start, end)
+print(wrong.day_name().unique().tolist())  # includes Friday -- not a Tadawul trading day
+
+# RIGHT: explicit weekmask for a Sunday-Thursday trading week
+tadawul_week = CustomBusinessDay(weekmask="Sun Mon Tue Wed Thu")
+right = pd.date_range(start, end, freq=tadawul_week)
+print(right.day_name().unique().tolist())  # Sunday..Thursday only`,
+    trap: `Assuming bdate_range's 'B' is a generic "business days" concept that pandas resolves per-market -- it's one fixed weekmask with no awareness of which exchange's calendar you're actually trying to represent.`,
+    followUp: `Can you still layer exchange holidays on top of a custom weekmask? (Yes -- pass holidays= to the same CustomBusinessDay constructor alongside weekmask=; the two combine, excluding both the non-trading weekdays and the specific holiday dates.)`,
+  },
 ];

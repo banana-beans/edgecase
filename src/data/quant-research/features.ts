@@ -4522,4 +4522,37 @@ print(panel.groupby("date")["z"].agg(["std", "max"]))`,
     trap: `Diagnosing an extreme z-score on a given day as "the market reacting strongly to real news" when it's actually an artifact of that day's coverage count -- the raw sentiment score itself might be perfectly ordinary, and only the thin daily sample made its z-score look extreme.`,
     followUp: `Would requiring a minimum of, say, 50 names covered before emitting a z-score that day fully fix this? (It removes the worst cases but trades one problem for another -- on days just above the threshold the std is still noisier than on a 400-name day, so the scale instability is reduced, not eliminated, which is why standardizing against the feature's own historical distribution is often the more robust fix than any fixed daily coverage cutoff.)`,
   },
+  {
+    id: "qr-features-20261215-log-vs-simple-return-zscore-symmetry",
+    module: "features",
+    title: "Z-scoring a simple-return feature treats equal-and-opposite moves asymmetrically, because simple returns aren't symmetric in the first place",
+    difficulty: "warmup",
+    question: `You z-score a daily-return feature cross-sectionally and winsorize it at +/-3 standard deviations. A stock that doubles on the day and one that halves on the day should feel like equally extreme, mirror-image moves -- but when you check, their z-scores aren't mirror images. Why, and what's the one-line fix?`,
+    thinking: `Simple returns aren't symmetric around zero the way they feel like they should be -- doubling is a +100% simple return, but the exact mirror-image price move, halving, is only a -50% simple return, not -100%. That asymmetry means a distribution of simple returns is inherently right-skewed even when the underlying price process is perfectly symmetric, so z-scoring simple returns bakes in a skew that has nothing to do with the stock and everything to do with which return convention you picked. Log returns, log(P_t / P_t-1), ARE symmetric for equal-and-opposite price moves by construction, because they're additive -- a round trip up then back down nets to exactly zero in log space, and doubling versus halving produces the exact same magnitude with opposite sign. Switching the underlying feature to log returns before z-scoring removes the artifact without changing anything about what you're actually trying to measure.`,
+    answer: `Simple returns are skewed by construction: doubling is +100%, but halving (its mirror image in price terms) is only -50%, not -100%. Log returns ARE symmetric for equal-and-opposite price changes, since they're additive. Fix: z-score log(P_t / P_t-1) instead of the simple percent return, so winsorizing treats equally-extreme up and down moves the same way.`,
+    python: `import numpy as np
+
+p0 = 100.0
+doubled = p0 * 2     # price doubles
+halved = p0 * 0.5    # price halves -- the mirror-image move to doubling
+
+simple_double = (doubled - p0) / p0   # +1.00  (+100%)
+simple_half = (halved - p0) / p0      # -0.50  (-50%) -- NOT the mirror image of +100%
+
+log_double = np.log(doubled / p0)     # +0.693
+log_half = np.log(halved / p0)        # -0.693 -- exact mirror image
+
+print(simple_double, simple_half)  # 1.0 -0.5 -- asymmetric magnitudes
+print(log_double, log_half)        # 0.693 -0.693 -- symmetric by construction
+
+# consequence for z-scoring: a cross-section of simple returns is right-skewed
+# even if the true underlying moves are symmetric in log space
+rng = np.random.default_rng(0)
+log_moves = rng.normal(0, 0.05, 10_000)   # symmetric by construction
+simple_moves = np.exp(log_moves) - 1       # same moves, converted to simple returns
+print(round(float(np.mean(log_moves ** 3)), 4))                           # ~0 -- no skew
+print(round(float(np.mean((simple_moves - simple_moves.mean()) ** 3)), 6))  # positive -- skewed`,
+    trap: `Assuming winsorizing symmetrically at +/-3 std already "fixes" any skew in the underlying feature -- winsorizing clips tail outliers, it doesn't remove a systematic skew baked into the return convention itself, so the clip points land asymmetrically relative to true move size.`,
+    followUp: `Does this matter for a short-horizon (1-day) return feature, where moves are small? (Much less, numerically -- log(1+r) is approximately r for small r, so the two conventions nearly coincide; the asymmetry only becomes practically significant for large moves, like earnings-day gaps or a crypto flash move.)`,
+  },
 ];

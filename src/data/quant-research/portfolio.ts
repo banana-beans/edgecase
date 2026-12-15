@@ -4405,4 +4405,37 @@ print("stale notional flagged for review:",
     trap: `Assuming the leverage check is safe because every price in the feed is a genuine historical trade with no data-quality issue -- staleness is a timing mismatch between positions, not a bad data value, so a validation that only checks "is this price real" misses it entirely.`,
     followUp: `Would marking every position at a liquid market-wide proxy price instead of its own last trade fix this? (No -- that substitutes a different, arguably worse error, since it ignores the name's own idiosyncratic move entirely; the better fix is flagging staleness explicitly and using a name-specific proxy or haircut only for the names that actually need it, not replacing every mark wholesale.)`,
   },
+  {
+    id: "qr-portfolio-20261215-vol-target-lever-stale-regime-lookback",
+    module: "portfolio",
+    title: "Levering a market-neutral book to a target volatility using a lookback window that spans a vol-regime shift sets the wrong leverage right when it matters most",
+    difficulty: "core",
+    question: `Your book targets 10% annualized volatility by scaling gross exposure to target_vol / realized_vol, where realized_vol is a 60-day trailing estimate. Market volatility triples over the course of a single week due to a macro shock. What happens to your book's actual risk in the days right after the shock, and why doesn't the vol-targeting mechanism catch it immediately?`,
+    thinking: `A 60-day trailing realized-vol estimate is, by construction, a weighted average of the old low-vol regime and the few new high-vol days -- the new days are a small fraction of the window, so the estimate barely moves even though the true going-forward volatility has already tripled. Since leverage is set as target_vol / estimated_vol, an estimate still mostly reflecting the old regime keeps leverage too HIGH right after the shock, which is exactly the moment realized vol is actually highest -- so the book runs more risk than intended precisely when risk is most elevated, the opposite of what a vol target is supposed to achieve. This is a structural lag in any trailing-window estimator: it responds to a regime change in proportion to how much of the window the new regime has taken over, not to how large or sudden the change was. The fix is a shorter lookback, an exponentially-weighted estimate that overweights recent observations, or an explicit jump detector that overrides the trailing estimate when today's realized move is itself an outlier.`,
+    answer: `A 60-day trailing vol estimate barely reacts to a one-week regime shift, since the new high-vol days are a small share of the window -- so leverage stays near its old, too-high level right after the shock, meaning the book runs MORE risk than its target exactly when true volatility is highest. Fix with a shorter or exponentially-weighted lookback, or an explicit outlier/jump check that overrides the trailing estimate on an unusually large realized move.`,
+    python: `import numpy as np
+
+n_days = 60
+rng = np.random.default_rng(0)
+
+# 55 calm days, then a 5-day vol shock (3x the daily std)
+calm = rng.normal(0, 0.01, n_days - 5)
+shock = rng.normal(0, 0.03, 5)
+daily_ret = np.concatenate([calm, shock])
+
+target_vol_annual = 0.10
+trading_days = 252
+
+realized_vol_full_window = daily_ret.std() * np.sqrt(trading_days)  # blends calm + shock
+realized_vol_last_5 = daily_ret[-5:].std() * np.sqrt(trading_days)   # the true current regime
+
+leverage_trailing = target_vol_annual / realized_vol_full_window     # what the book actually uses
+leverage_if_responsive = target_vol_annual / realized_vol_last_5     # what it SHOULD use now
+
+print(round(realized_vol_full_window, 3), round(realized_vol_last_5, 3))
+print(round(leverage_trailing, 2), round(leverage_if_responsive, 2))
+# trailing leverage is much higher than the responsive leverage would be --
+# the book is over-levered right as true vol has already tripled`,
+    trap: `Treating a vol-targeting mechanism as automatically risk-safe because it has a target written into its formula -- the formula's INPUT, the realized-vol estimate, has its own lag, and that lag is largest exactly during the kind of sudden regime shift the mechanism is supposed to protect against.`,
+  },
 ];

@@ -4460,4 +4460,34 @@ print(df["flag_good"].sum())         # 2 -- a real vectorized sum`,
     trap: `Catching the TypeError at the .sum() call and assuming the bug is in how the sum is computed, instead of checking .dtype right after building the column -- the object dtype is visible immediately if you look, long before anything tries to aggregate it.`,
     followUp: `Would np.where(cond, 1, np.nan) have the same problem? (No -- int and float are both numeric, so numpy picks float64 for the whole array, with 1 stored as 1.0; it silently upcasts the "1" branch to a float, which is usually fine but worth noticing if you specifically wanted an integer column.)`,
   },
+  {
+    id: "qr-data-20261215-multiindex-lexsort-partial-loc",
+    module: "data",
+    title: "A MultiIndex that isn't lexsorted makes partial .loc indexing silently slow or outright raise UnsortedIndexError",
+    difficulty: "core",
+    question: `You set_index(['date', 'ticker']) on a panel and then try df.loc['2026-06-15'] to grab one day's cross-section. On some days this raises UnsortedIndexError; on others it works but a profiler shows it's way slower than a plain boolean filter would be. What's going on, and how do you fix it for good?`,
+    thinking: `pandas needs a MultiIndex sorted lexicographically by its levels to bisect into it for fast partial-label slicing -- it narrows down level 0, then level 1, the way you'd flip to a chapter then a page in an alphabetized book. If you built the index from data that wasn't already sorted by (date, ticker), the index object knows it isn't monotonic, and either refuses certain slice shapes outright with UnsortedIndexError, or silently falls back to a linear scan across every row instead of bisecting. The fix isn't to catch the error -- it's to sort the index ONCE, right after you build it, not re-sort on every query. Checking df.index.is_monotonic_increasing up front tells you whether you're safe before you ever hit a slow query or a stack trace in production.`,
+    answer: `pandas needs a MultiIndex sorted by its levels to bisect into it for partial-label slicing; an unsorted one either raises UnsortedIndexError or silently degrades to a slow linear scan. Fix: call df.sort_index() once right after set_index(), not per query, and check df.index.is_monotonic_increasing if you want to confirm it's safe before relying on fast .loc slicing.`,
+    python: `import pandas as pd
+
+dates = ["2026-06-16", "2026-06-15", "2026-06-15"]  # built out of order on purpose
+tickers = ["AAPL", "MSFT", "AAPL"]
+df = pd.DataFrame({"date": dates, "ticker": tickers, "px": [1.0, 2.0, 3.0]})
+df = df.set_index(["date", "ticker"])
+
+print(df.index.is_monotonic_increasing)  # False -- not lexsorted yet
+
+# WRONG habit: slice before sorting -- can raise or silently scan linearly
+try:
+    df.loc["2026-06-15"]
+except Exception as e:
+    print("slice failed:", type(e).__name__)
+
+# RIGHT: sort once, right after building the index
+df = df.sort_index()
+print(df.index.is_monotonic_increasing)  # True
+print(df.loc["2026-06-15"])              # fast bisect, no exception`,
+    trap: `Fixing the immediate UnsortedIndexError by wrapping the .loc call in a try/except instead of sorting the index -- the except branch hides the bug, but the slow linear-scan fallback is still there on every query that doesn't happen to raise.`,
+    followUp: `Does sort_index() need to be called again after you append new rows later? (Yes -- appending breaks monotonicity again immediately; either re-sort after each batch append, or build the appended rows into a frame that's already sorted and merge the two sorted frames together.)`,
+  },
 ];
