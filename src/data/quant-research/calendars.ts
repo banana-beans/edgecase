@@ -4253,4 +4253,30 @@ print(right.day_name().unique().tolist())  # Sunday..Thursday only`,
     trap: `Assuming bdate_range's 'B' is a generic "business days" concept that pandas resolves per-market -- it's one fixed weekmask with no awareness of which exchange's calendar you're actually trying to represent.`,
     followUp: `Can you still layer exchange holidays on top of a custom weekmask? (Yes -- pass holidays= to the same CustomBusinessDay constructor alongside weekmask=; the two combine, excluding both the non-trading weekdays and the specific holiday dates.)`,
   },
+  {
+    id: "qr-calendars-20261216-exchange-specific-holiday-calendar-vs-generic",
+    module: "calendars",
+    title: "pandas' built-in USFederalHolidayCalendar tracks US federal holidays, not exchange closures -- NYSE closes on days the government doesn't and stays open on some it does",
+    difficulty: "core",
+    question: `You build your trading calendar with pandas.offsets.CustomBusinessDay(calendar=USFederalHolidayCalendar()) to skip holidays before computing trading-day counts. A calendar audit shows your calendar marks Good Friday as a trading day, when NYSE was actually closed, and marks Columbus Day as a holiday, when NYSE was actually open. What's the underlying mistake, and how do you fix it?`,
+    thinking: `USFederalHolidayCalendar encodes which days the US government observes, not which days a given exchange is closed -- the two calendars happen to overlap on the big ones (New Year's, Independence Day, Thanksgiving, Christmas) but diverge on the rest. NYSE closes for Good Friday, which the federal government doesn't observe, and stays open on Columbus Day and Veterans Day, which the government does observe. The fix is to source the actual exchange calendar -- a library like pandas_market_calendars ships NYSE's real holiday schedule, including early-close days -- rather than reaching for whatever generic calendar happens to be closest at hand. The general lesson: a "business day" calendar is a convenience default, never a substitute for knowing exactly which calendar your downstream numbers actually need.`,
+    answer: `USFederalHolidayCalendar tracks US federal government holidays, which only partially overlap with NYSE's actual closures -- NYSE closes for Good Friday (not a federal holiday) and stays open on Columbus Day and Veterans Day (federal holidays). The fix is to use the exchange's real holiday calendar, e.g. pandas_market_calendars's NYSE schedule, instead of a generic government calendar.`,
+    python: `import pandas as pd
+import pandas_market_calendars as mcal
+
+# WRONG assumption: federal holidays == exchange holidays
+generic_cal = pd.offsets.CustomBusinessDay(calendar=pd.tseries.holiday.USFederalHolidayCalendar())
+generic_days = pd.bdate_range("2026-01-01", "2026-12-31", freq=generic_cal)
+
+# RIGHT: ask the exchange itself which days it was open
+nyse = mcal.get_calendar("NYSE")
+schedule = nyse.schedule(start_date="2026-01-01", end_date="2026-12-31")
+nyse_days = schedule.index  # actual NYSE trading days, early closes included
+
+# the two calendars disagree on Good Friday and on Columbus/Veterans Day
+mismatch = generic_days.difference(nyse_days).union(nyse_days.difference(generic_days))
+print(len(mismatch), "days where the two calendars disagree")`,
+    trap: `Assuming any "US business day" calendar is interchangeable with "US exchange trading day" -- they systematically diverge on a predictable set of holidays, not just edge cases.`,
+    followUp: `Does early close (1pm the day after Thanksgiving) matter for a daily-bar strategy? (Not for which days count as trading days, but it matters a lot for anything using intraday volume or a fixed end-of-day timestamp, since "close" happened hours earlier than usual.)`,
+  },
 ];

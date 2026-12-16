@@ -4643,4 +4643,33 @@ print(round(se_b, 3))  # meaningfully larger -- B's 1.8 is a noisier estimate th
     trap: `Comparing two Sharpe ratios as if the point estimate alone settles which strategy is better, without asking whether either number's confidence interval is even narrow enough to distinguish it from the other, or from zero.`,
     followUp: `Why would an illiquid asset's returns be autocorrelated in the first place? (Infrequent or stale marking -- if a position's price only gets updated every few days, a big move gets smeared across the days until the next real mark, creating smoothing-induced autocorrelation that's an artifact of the marking process, not real return predictability.)`,
   },
+  {
+    id: "qr-stats-20261216-deflated-sharpe-multiple-testing",
+    module: "stats",
+    title: "The deflated Sharpe ratio corrects for multiple testing when you've backtested many strategy variants and report only the best one's Sharpe",
+    difficulty: "hard",
+    question: `You grid-searched 200 variants of a signal -- different lookback windows, different thresholds -- and the best one has an in-sample Sharpe of 2.1. Your manager asks: is that actually a good strategy, or did you just get lucky after enough tries? How do you answer that quantitatively, not just with a gut feeling?`,
+    thinking: `Testing 200 variants and reporting the best Sharpe is a multiple-comparisons problem, the same one that shows up in A/B testing or genomics: even if every variant were pure noise with zero true skill, the maximum of 200 noisy Sharpe estimates is expected to look impressively high purely from the width of the sampling distribution and how many draws you took from it. The deflated Sharpe ratio (Bailey and Lopez de Prado) adjusts for exactly this -- it computes the probability the observed Sharpe exceeds what you'd expect as the MAXIMUM of that many independent trials under the null of zero true skill, accounting for the number of trials, the correlation between them, and the sample's skew and kurtosis. A high raw Sharpe after 200 tries deflates a lot; the same Sharpe found on the first and only try you ran deflates much less.`,
+    answer: `Reporting the best of 200 tried variants is a multiple-comparisons problem -- the maximum of many noisy estimates looks good even under zero true skill, purely from how many draws you took. The deflated Sharpe ratio adjusts the raw Sharpe for the number of trials (and their correlation, skew, and kurtosis), giving the probability the true Sharpe is actually positive after accounting for how much search you did to find it.`,
+    python: `import numpy as np
+from scipy import stats
+
+def deflated_sharpe_ratio(observed_sharpe: float, n_trials: int, n_obs: int,
+                           skew: float = 0.0, kurtosis: float = 3.0) -> float:
+    # expected max Sharpe across n_trials independent noise-only draws --
+    # this is the benchmark the observed Sharpe needs to beat, not zero
+    euler_gamma = 0.5772
+    expected_max_sr = (1 - euler_gamma) * stats.norm.ppf(1 - 1 / n_trials) \\
+        + euler_gamma * stats.norm.ppf(1 - 1 / (n_trials * np.e))
+    # variance of the Sharpe estimator itself, adjusted for skew/kurtosis of returns
+    sr_std = np.sqrt((1 - skew * observed_sharpe + (kurtosis - 1) / 4 * observed_sharpe ** 2) / (n_obs - 1))
+    # probability the TRUE sharpe exceeds the expected-by-luck benchmark
+    return stats.norm.cdf((observed_sharpe - expected_max_sr) / sr_std)
+
+dsr = deflated_sharpe_ratio(observed_sharpe=2.1, n_trials=200, n_obs=756)
+print(round(dsr, 3))
+# far below the naive confidence a 2.1 Sharpe alone would suggest`,
+    trap: `Treating the best Sharpe out of a search as if it were a single pre-registered hypothesis test -- the more variants you tried, the higher a raw Sharpe needs to be before it's distinguishable from the best of pure noise.`,
+    followUp: `Does this mean you should never search over hyperparameters? (No -- it means you should track and report how many trials you ran, hold out a true out-of-sample period the search never touched, and expect the deflated Sharpe on the held-out period to be the honest number, not the in-sample search-selected one.)`,
+  },
 ];

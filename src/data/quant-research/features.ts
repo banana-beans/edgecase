@@ -4555,4 +4555,30 @@ print(round(float(np.mean((simple_moves - simple_moves.mean()) ** 3)), 6))  # po
     trap: `Assuming winsorizing symmetrically at +/-3 std already "fixes" any skew in the underlying feature -- winsorizing clips tail outliers, it doesn't remove a systematic skew baked into the return convention itself, so the clip points land asymmetrically relative to true move size.`,
     followUp: `Does this matter for a short-horizon (1-day) return feature, where moves are small? (Much less, numerically -- log(1+r) is approximately r for small r, so the two conventions nearly coincide; the asymmetry only becomes practically significant for large moves, like earnings-day gaps or a crypto flash move.)`,
   },
+  {
+    id: "qr-features-20261216-cross-sectional-rank-vs-zscore-outlier-robust",
+    module: "features",
+    title: "Cross-sectional percentile rank is a robust alternative to z-scoring a feature, because rank only cares about ORDER, not magnitude, so one extreme value can't drag the whole scale around",
+    difficulty: "warmup",
+    question: `You z-score a feature cross-sectionally each day before feeding it to a model. On days when one name has a wild outlier value, the z-scores of every OTHER name on that day shift too, even though nothing about them changed. Why does that happen, and what's a simple fix?`,
+    thinking: `A z-score's scale, the cross-sectional std on that day, is shared by every name on that day -- one extreme value inflates the std for the whole cross-section, so every other name's z-score shrinks toward zero purely because of someone else's extreme value, not because of any real change in its own relative standing. Percentile rank sidesteps this because it only asks where a value sits in the sorted order, which is completely insensitive to HOW extreme the most extreme value is -- a value that's the biggest of 500 names gets rank 1.0 whether it beats the second-place name by 1% or by 1000%. The cost is that rank throws away magnitude information entirely, which matters if the model actually needs to know not just the order but how large the gaps are.`,
+    answer: `z-scoring shares one std across the whole cross-section that day, so one outlier inflates the std and shrinks everyone else's z-score even though nothing about them changed. Percentile rank only depends on sort order, not magnitude, so it's immune to that -- at the cost of discarding how large the gaps between names actually are.`,
+    python: `import pandas as pd
+
+df = pd.DataFrame({
+    "date": ["2026-06-01"] * 5,
+    "ticker": ["A", "B", "C", "D", "E"],
+    "feature": [1.0, 1.2, 0.9, 1.1, 500.0],  # E is a wild outlier
+})
+
+# z-score: E's extreme value inflates the group std, shrinking A-D's z-scores too
+df["z"] = df.groupby("date")["feature"].transform(lambda s: (s - s.mean()) / s.std())
+
+# percentile rank: only sort order matters, so A-D are unaffected by E's magnitude
+df["rank_pct"] = df.groupby("date")["feature"].rank(pct=True)
+
+print(df)`,
+    trap: `Assuming rank and z-score are interchangeable "normalization" choices -- they encode genuinely different information (order vs. magnitude), and swapping one for the other changes what the downstream model can learn.`,
+    followUp: `Does rank have its own failure mode? (Yes -- ties. Decide up front whether tied values should share the average rank or break ties by a secondary key like market cap, since the default tie-handling can itself inject noise.)`,
+  },
 ];

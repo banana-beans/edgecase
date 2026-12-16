@@ -4465,4 +4465,30 @@ print(right_dollar_vol.round(0).tolist())  # smooth -- true traded value across 
     trap: `Noticing the jump and "fixing" it with an ad hoc smoothing or outlier clip on the dollar-volume series itself, instead of tracing it back to the corporate-actions adjustment pipeline -- the clip hides a real scale error rather than correcting it.`,
     followUp: `Does this same bug affect shares-outstanding-based features like market cap? (Yes, in the mirror-image direction -- shares outstanding also jumps at a split, so a market-cap feature needs the same split factor applied consistently, or price times shares outstanding shows the same kind of artificial discontinuity.)`,
   },
+  {
+    id: "qr-cleaning-20261216-mad-outlier-detection-fat-tails",
+    module: "cleaning",
+    title: "Median absolute deviation (MAD) flags outliers in fat-tailed return series that a mean+std z-score misses, because the extreme point itself distorts the mean and std used to find it",
+    difficulty: "core",
+    question: `You're flagging outlier daily returns across a universe of small-cap names using a z-score: (return minus mean) divided by std, flagging anything beyond 4 sigma. On a stock that just had one genuine 40% single-day move, the z-score of that very day comes out unremarkable -- not flagged. Why, and what's a more robust approach?`,
+    thinking: `Mean and standard deviation are themselves computed from the same data you're trying to screen, and both are heavily influenced by extreme values -- one 40% move inflates the std enough that the move looks like only 2-3 sigma relative to its own inflated denominator, hiding exactly the point you wanted to catch. This is the same self-referential problem winsorizing-after-z-scoring runs into. The median and the median absolute deviation are far more resistant to this: the median barely moves if you change one extreme point, and MAD (median of the absolute deviations from the median) likewise barely moves, so a genuine outlier still looks extreme relative to a measure of spread the outlier itself couldn't drag around. A common robust z-score uses 0.6745 times (x minus median) divided by MAD, where 0.6745 rescales MAD to be comparable to a standard deviation under a normal distribution.`,
+    answer: `A single large move inflates the std used in its own z-score denominator, masking itself. Median and MAD (median absolute deviation) are robust statistics -- resistant to the very outliers you're trying to detect -- so a MAD-based robust z-score, 0.6745 times (x minus median) divided by MAD, still flags the genuine outlier because neither the median nor the MAD gets dragged around by it.`,
+    python: `import pandas as pd
+
+returns = pd.Series([0.01, -0.02, 0.005, 0.40, 0.015, -0.01, 0.02])  # one genuine 40% move
+
+# naive: std is inflated by the very outlier it's supposed to catch
+z_naive = (returns - returns.mean()) / returns.std()
+
+# robust: median and MAD barely move when one point is extreme
+median = returns.median()
+mad = (returns - median).abs().median()
+z_robust = 0.6745 * (returns - median) / mad  # 0.6745 rescales MAD to ~std under normality
+
+print(z_naive.round(2).tolist())
+print(z_robust.round(2).tolist())
+# the 0.40 entry's robust z-score is far larger relative to the rest than its naive z-score`,
+    trap: `Using a fixed sigma threshold (e.g. 4 sigma) on a std that was itself computed including the outliers -- the threshold is only meaningful if the denominator wasn't contaminated by the thing you're screening for.`,
+    followUp: `Does this generalize to a cross-sectional screen, flagging outlier names on a given day instead of outlier days for one name? (Yes -- same formula, just compute the median and MAD across tickers on that date instead of across dates for one ticker.)`,
+  },
 ];

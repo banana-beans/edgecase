@@ -4438,4 +4438,30 @@ print(round(leverage_trailing, 2), round(leverage_if_responsive, 2))
 # the book is over-levered right as true vol has already tripled`,
     trap: `Treating a vol-targeting mechanism as automatically risk-safe because it has a target written into its formula -- the formula's INPUT, the realized-vol estimate, has its own lag, and that lag is largest exactly during the kind of sudden regime shift the mechanism is supposed to protect against.`,
   },
+  {
+    id: "qr-portfolio-20261216-mvo-error-maximizer-estimation-risk",
+    module: "portfolio",
+    title: "Mean-variance optimization systematically overweights the asset with the most UNDERESTIMATED risk, because the optimizer can't tell real low risk from an estimation error that happens to look low",
+    difficulty: "core",
+    question: `You run a textbook mean-variance optimizer on 50 names using a covariance matrix estimated from 2 years of daily returns. The optimizer piles a huge weight into one obscure, thinly-traded name with a tiny estimated variance. Is that name actually your best risk-adjusted bet, or is something else going on?`,
+    thinking: `A mean-variance optimizer takes your inputs -- expected returns and a covariance matrix -- completely at face value, with no concept that those inputs are themselves noisy ESTIMATES, not ground truth. Michaud called this the "error maximization" problem: the optimizer doesn't preferentially find the assets with the best true risk-adjusted return, it preferentially finds the assets whose estimation error happened to make them look best -- including a thinly-traded name whose short, sparse history just happened to produce an understated variance by chance. The optimizer is mathematically doing exactly what you asked it to, maximizing Sharpe given the stated inputs; the bug is trusting a point estimate of covariance as if it had no sampling uncertainty. Fixes include shrinking the covariance matrix toward a structured target (Ledoit-Wolf), capping single-name weights, or resampling the optimization across many perturbed input estimates and averaging.`,
+    answer: `A mean-variance optimizer treats your estimated covariance matrix as exact, so it gets pulled toward whichever name's estimation error happens to understate its true risk -- this is Michaud's error-maximization problem, not a genuine risk-adjusted edge. Fixes: shrink the covariance matrix toward a structured target (Ledoit-Wolf shrinkage), cap single-name weights, or resample the optimization across perturbed inputs and average the resulting weights.`,
+    python: `import numpy as np
+
+np.random.seed(0)
+true_cov = np.eye(3) * 0.04  # three genuinely equal-risk assets
+# a short, noisy sample can UNDERSTATE one asset's variance purely by chance
+sample_returns = np.random.multivariate_normal(mean=[0, 0, 0], cov=true_cov, size=40)
+sample_cov = np.cov(sample_returns, rowvar=False)
+
+def ledoit_wolf_shrink(sample_cov: np.ndarray, shrink: float = 0.3) -> np.ndarray:
+    # shrink toward a simple structured target (here, the scaled identity) --
+    # pulls an accidentally-small estimated variance back toward the average
+    target = np.eye(len(sample_cov)) * np.trace(sample_cov) / len(sample_cov)
+    return (1 - shrink) * sample_cov + shrink * target
+
+print(np.diag(sample_cov).round(4))                        # raw estimate -- one name looks artificially safe
+print(np.diag(ledoit_wolf_shrink(sample_cov)).round(4))     # shrunk -- pulled back toward the others`,
+    trap: `Interpreting an optimizer's concentrated weight in one obscure name as the model having found a genuine edge, rather than as a symptom of trusting a noisy covariance estimate too literally.`,
+  },
 ];

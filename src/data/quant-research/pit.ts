@@ -4585,4 +4585,37 @@ print("point-in-time correct:", pit_correct["consensus_eps"].iloc[0])  # 2.10 --
     trap: `Treating "the strike exists in some chain I pulled" as proof it was tradable on the historical date in question, when real liquidity on that specific date (quoted bid/ask, open interest) is a separate, harder-to-get fact than mere existence in a reference table.`,
     followUp: `Is this the same bug as index-membership survivorship bias? (Same mechanism, one level removed -- there it's which COMPANIES survived into today's list; here it's which CONTRACTS on a surviving company's chain survived into today's list, so you can fix the equity-side bias and still have this one hiding in the options layer.)`,
   },
+  {
+    id: "qr-pit-20261216-earnings-bmo-amc-event-day-assignment",
+    module: "pit",
+    title: "An earnings report timestamped 'before market open' belongs to that same day's price reaction; one timestamped 'after market close' belongs to the NEXT trading day's reaction -- getting this backwards leaks or dilutes the signal",
+    difficulty: "hard",
+    question: `You're building a post-earnings-announcement-drift feature: the N-day forward return starting from the first trading day the market could react to the earnings report. For a company that reports after market close (AMC) on a Tuesday, which day's return do you measure the reaction from -- Tuesday's close-to-close return, or Wednesday's?`,
+    thinking: `The question is really: when was the information actually tradable? An AMC report hits the wire after Tuesday's close, so the market has zero chance to react until Wednesday's session opens -- Tuesday's own close-to-close return already happened before anyone could have known the number, so Tuesday's return can't be the reaction. The reaction window starts at Wednesday's open, and your drift feature should measure forward returns FROM Wednesday, not from Tuesday. Flip it around: a before-market-open (BMO) report on Wednesday is tradable starting at Wednesday's own open, so Wednesday is the reaction day there too, just via a different path. Get this backwards -- treat an AMC report as same-day -- and you've built a feature that includes a day where nothing could have reacted yet, diluting the real signal.`,
+    answer: `The reaction window starts at the first open the market could possibly trade on the news. An after-market-close report is tradable starting the NEXT session's open, so drift should be measured from the next trading day, not the report's own calendar date. A before-market-open report is tradable the same day, starting at that day's open. Mislabeling AMC as same-day mixes in a day nobody could react in yet.`,
+    python: `import pandas as pd
+
+earnings = pd.DataFrame({
+    "ticker": ["AAPL", "MSFT"],
+    "report_date": pd.to_datetime(["2026-06-16", "2026-06-16"]),
+    "timing": ["AMC", "BMO"],  # after market close vs before market open
+})
+
+trading_days = pd.bdate_range("2026-06-15", "2026-06-19")
+
+def first_reaction_day(report_date, timing, trading_days):
+    # BMO: market can react the SAME day, starting at that day's open
+    # AMC: market can't react until the NEXT trading day's open
+    idx = trading_days.searchsorted(report_date)
+    return trading_days[idx] if timing == "BMO" else trading_days[idx + 1]
+
+earnings["reaction_day"] = [
+    first_reaction_day(d, t, trading_days)
+    for d, t in zip(earnings["report_date"], earnings["timing"])
+]
+print(earnings)
+# AAPL (AMC, reports 6/16) reacts starting 6/17; MSFT (BMO, reports 6/16) reacts starting 6/16`,
+    trap: `Using the report's calendar date as the reaction date regardless of timing -- correct for BMO, off by one trading day for AMC, which either dilutes the drift signal or silently shifts a lookahead day into the feature.`,
+    followUp: `What about a report with no timing flag at all, just a date? (Treat it as unknown-timing and either drop it or conservatively assume AMC, since assuming same-day reaction risks a lookahead bug if it was actually released after the close.)`,
+  },
 ];

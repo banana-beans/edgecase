@@ -4490,4 +4490,35 @@ print(df.loc["2026-06-15"])              # fast bisect, no exception`,
     trap: `Fixing the immediate UnsortedIndexError by wrapping the .loc call in a try/except instead of sorting the index -- the except branch hides the bug, but the slow linear-scan fallback is still there on every query that doesn't happen to raise.`,
     followUp: `Does sort_index() need to be called again after you append new rows later? (Yes -- appending breaks monotonicity again immediately; either re-sort after each batch append, or build the appended rows into a frame that's already sorted and merge the two sorted frames together.)`,
   },
+  {
+    id: "qr-data-20261216-wide-to-long-multi-metric-reshape",
+    module: "data",
+    title: "Reshaping a wide panel where each column name encodes BOTH a ticker and a field (AAPL_open, AAPL_close, MSFT_open, ...) needs a melt plus a column-name split, not a single wide_to_long call",
+    difficulty: "warmup",
+    question: `A vendor hands you a daily CSV where each row is one date and the columns are named like AAPL_open, AAPL_close, MSFT_open, MSFT_close -- one pair per ticker. You need a tidy long frame with columns date, ticker, open, close to feed the rest of your pipeline. How do you reshape it without writing a per-ticker loop?`,
+    thinking: `This is a doubly-wide layout -- each column name actually encodes two things, a ticker AND a field, jammed together with an underscore. pd.wide_to_long handles the common case directly if you can express columns as a stub (the field) followed by a suffix (the ticker), but here the ticker comes first, so it's cleaner to melt everything into one long column of column-names, split that name on the LAST underscore into ticker and field, then pivot field back out into its own columns. Reach for wide_to_long when the pattern is stub+suffix; reach for melt+split+pivot when two identifiers are concatenated in an order wide_to_long doesn't expect. Either way the goal is the same: one row per (date, ticker), with field names as columns, not buried inside column names.`,
+    answer: `Melt the frame to get one row per (date, original_column), split each column name on the last underscore into ticker and field with str.rsplit, then pivot_table (or set_index plus unstack) to move field back into separate open/close columns. This avoids a per-ticker loop and generalizes to however many tickers and fields the vendor sends.`,
+    python: `import pandas as pd
+
+df = pd.DataFrame({
+    "date": ["2026-06-01", "2026-06-02"],
+    "AAPL_open": [100.0, 101.0],
+    "AAPL_close": [102.0, 103.0],
+    "MSFT_open": [50.0, 51.0],
+    "MSFT_close": [52.0, 53.0],
+})
+
+long_df = df.melt(id_vars="date", var_name="col", value_name="value")
+
+# split "AAPL_open" -> ticker="AAPL", field="open" on the LAST underscore,
+# since a ticker itself could in principle contain one
+split = long_df["col"].str.rsplit("_", n=1, expand=True)
+long_df["ticker"] = split[0]
+long_df["field"] = split[1]
+
+tidy = long_df.pivot_table(index=["date", "ticker"], columns="field", values="value").reset_index()
+print(tidy)`,
+    trap: `Splitting the column name on the FIRST underscore instead of the last -- fine for simple tickers, but silently wrong the moment a ticker or field name itself contains an underscore.`,
+    followUp: `What if some tickers only have an open column, no close, that day? (pivot_table leaves that cell NaN automatically; just make sure downstream code treats a missing field as "not yet reported" rather than as a reshape bug.)`,
+  },
 ];

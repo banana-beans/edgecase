@@ -4427,4 +4427,38 @@ print(round(still_inside, 2))  # lower -- the outlier is dragging the window's S
 print(round(just_dropped, 2))  # noticeably higher -- same day's actual return, no news`,
     trap: `Investigating today's trading activity or news for an explanation when a rolling Sharpe chart jumps, without first checking whether the move is explained entirely by which day fell off the back end of the window.`,
   },
+  {
+    id: "qr-analytics-20261216-brinson-allocation-selection-attribution",
+    module: "analytics",
+    title: "Brinson attribution splits a portfolio's excess return over its benchmark into an allocation effect (overweighting the right sectors) and a selection effect (picking the right names within a sector) -- conflating them hides which skill is actually driving performance",
+    difficulty: "hard",
+    question: `Your portfolio beat its benchmark by 3% this quarter. Your PM wants to know: did that come from overweighting the sectors that happened to do well, or from picking better names within each sector? How do you decompose that, and why does it matter?`,
+    thinking: `Brinson attribution breaks total excess return into pieces by comparing your portfolio's sector weights and sector returns against the benchmark's. The allocation effect asks: if you'd held the benchmark's exact stocks within each sector but YOUR sector weights, how much excess return would that alone produce -- it isolates the value of your sector tilts. The selection effect asks the complementary question: if you'd held the benchmark's sector weights but YOUR stock picks within each sector, how much excess return comes from picking better names -- it isolates stock-picking skill independent of any sector bet. The two effects are computed from the same cross tabulation of your weight and the benchmark's weight against your return and the benchmark's return per sector, and they matter because a PM who thinks they're a good stock-picker but is actually just riding sector momentum needs to know the difference before the next regime shift, when that sector momentum reverses.`,
+    answer: `Brinson attribution decomposes excess return into an allocation effect (value from over- or underweighting sectors relative to the benchmark, holding stock selection at the benchmark's within-sector picks) and a selection effect (value from which stocks you picked within each sector, holding sector weights at the benchmark's). Computing both from the same per-sector weight and return data tells the PM whether outperformance came from sector timing or genuine stock selection, which have very different odds of persisting.`,
+    python: `import pandas as pd
+
+df = pd.DataFrame({
+    "sector": ["Tech", "Energy", "Healthcare"],
+    "port_weight": [0.50, 0.10, 0.40],
+    "bench_weight": [0.30, 0.30, 0.40],
+    "port_return": [0.08, 0.02, 0.05],
+    "bench_return": [0.06, 0.04, 0.05],
+})
+
+# allocation: value from YOUR weight vs benchmark weight, using the BENCHMARK's
+# own sector return -- isolates the sector-tilt decision from stock-picking
+df["allocation"] = (df["port_weight"] - df["bench_weight"]) * df["bench_return"]
+
+# selection: value from YOUR stock picks' return vs the benchmark's return
+# within the sector, using the BENCHMARK's weight -- isolates picking skill
+df["selection"] = df["bench_weight"] * (df["port_return"] - df["bench_return"])
+
+total_excess = (df["port_weight"] * df["port_return"]).sum() - (df["bench_weight"] * df["bench_return"]).sum()
+print(df[["sector", "allocation", "selection"]])
+print("allocation total:", round(df["allocation"].sum(), 4))
+print("selection total:", round(df["selection"].sum(), 4))
+print("total excess return:", round(total_excess, 4))`,
+    trap: `Reporting only total excess return without decomposing it -- a PM can look skilled purely from a lucky sector overweight even with mediocre or negative stock selection, and that distinction disappears unless allocation and selection are reported separately.`,
+    followUp: `What happens to the decomposition if there's also an interaction term? (The simple two-term Brinson model leaves a residual interaction effect, weight difference times return difference, that some frameworks report as a third term and others fold into selection by convention -- know which convention your shop uses before comparing numbers across teams.)`,
+  },
 ];

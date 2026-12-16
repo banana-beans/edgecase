@@ -4398,4 +4398,33 @@ print("naive:", naive_turnover, "true gross:", true_gross_turnover)`,
     trap: `Treating the absence of a weight change between rebalance snapshots as proof nothing happened -- any trading rule that can act between scheduled rebalances, such as stops, risk limits, or hedges, creates gross turnover a snapshot-diff method is structurally blind to.`,
     followUp: `Would computing turnover from DAILY weight diffs instead of monthly fix it? (Mostly -- daily diffs catch intramonth round trips as long as the position is still held at end of day; it still misses a buy and sell that both happen within the SAME day, which needs trade-level, not weight-level, accounting to capture completely.)`,
   },
+  {
+    id: "qr-backtest-20261216-omitted-short-borrow-cost-overstates-pnl",
+    module: "backtest",
+    title: "Omitting short-locate/borrow cost from the short leg of a long-short backtest overstates net P&L, especially for hard-to-borrow small caps",
+    difficulty: "warmup",
+    question: `Your long-short equity backtest computes P&L as position size times price change on both legs, symmetric for longs and shorts. Live trading results come in meaningfully worse than the backtest predicted, concentrated in the short book on small, hard-to-borrow names. What's missing from the backtest, and how do you model it?`,
+    thinking: `Shorting a stock isn't free -- you have to borrow shares to sell, and the lender charges a borrow fee, quoted as an annualized rate on the position's notional, that accrues every day you hold the short, completely independent of whether the trade's price-based P&L is positive or negative. For large, liquid names this fee is a handful of basis points a year and barely matters; for small, hard-to-borrow names it can run into double-digit percent annualized, large enough to flip a profitable-looking short into a loser once accrued over the holding period. A backtest that only models price_change times position_size for both legs implicitly assumes borrow is free and always available, which is systematically wrong in exactly the names where it would've shown up: small, illiquid, heavily-shorted stocks -- usually the same names driving the alpha in a short book in the first place.`,
+    answer: `Shorting requires borrowing shares for a fee that accrues daily on the position's notional, independent of the trade's price P&L -- and that fee can be small for liquid names but very large for hard-to-borrow small caps. A backtest that only models price_change times position_size on both legs implicitly assumes free, unlimited borrow, overstating net short-book P&L exactly where it matters most.`,
+    python: `import pandas as pd
+
+short_book = pd.DataFrame({
+    "ticker": ["LARGE_CAP", "SMALL_CAP"],
+    "notional": [1_000_000, 200_000],
+    "price_pnl": [15_000, 8_000],          # raw price-based P&L on the short
+    "annual_borrow_rate": [0.003, 0.18],   # 0.3% vs 18% annualized -- hard-to-borrow
+    "days_held": [30, 30],
+})
+
+# borrow cost accrues daily on notional, regardless of the trade's price P&L
+short_book["borrow_cost"] = (
+    short_book["notional"] * short_book["annual_borrow_rate"] * short_book["days_held"] / 365
+)
+short_book["net_pnl"] = short_book["price_pnl"] - short_book["borrow_cost"]
+
+print(short_book[["ticker", "price_pnl", "borrow_cost", "net_pnl"]])
+# SMALL_CAP's borrow cost eats most of its apparent price-based profit`,
+    trap: `Modeling transaction costs (spread, commission, market impact) but stopping there -- borrow cost is a separate, ongoing carrying cost that has nothing to do with trading in or out of the position.`,
+    followUp: `What if borrow isn't even available at any price for a given name? (Model a hard "can't short" constraint for the hardest-to-borrow names rather than just a high fee -- some names simply aren't shortable at the size you want, which a backtest that only varies cost will never catch.)`,
+  },
 ];
