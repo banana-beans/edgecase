@@ -4464,4 +4464,15 @@ print(np.diag(sample_cov).round(4))                        # raw estimate -- one
 print(np.diag(ledoit_wolf_shrink(sample_cov)).round(4))     # shrunk -- pulled back toward the others`,
     trap: `Interpreting an optimizer's concentrated weight in one obscure name as the model having found a genuine edge, rather than as a symptom of trusting a noisy covariance estimate too literally.`,
   },
+  {
+    id: "qr-portfolio-20261217-130-30-net-vs-gross-exposure",
+    module: "portfolio",
+    title: "A 130/30 long-short extension strategy is 100% net but 160% gross -- net and gross exposure answer different questions",
+    difficulty: "warmup",
+    question: `A "130/30" strategy holds 130% long and 30% short against a $100 book. An interviewer asks: what's this portfolio's leverage, and how much market exposure does it actually have?`,
+    thinking: `Net exposure (longs minus shorts) tells you directional market exposure: 130% long minus 30% short is 100% net, so the book behaves like a fully-invested long-only portfolio with respect to market direction. Gross exposure (longs plus shorts) tells you how much capital is actually deployed and therefore how much leverage, trading cost, and single-name risk the book is carrying: 130% plus 30% is 160% gross, meaning $1.60 of positions for every $1.00 of capital. These two numbers aren't two ways of saying the same thing -- a market-neutral book can have 0% net and 200% gross, and a plain long-only book has matching net and gross. The whole point of a 130/30 structure is extracting more alpha from the short book (shorting your worst-ranked names, not just underweighting them to zero) while keeping the net market exposure at 100%, the same as a conventional long-only benchmark.`,
+    answer: `Net exposure (130% - 30% = 100%) measures directional market exposure and is what you'd compare to a long-only benchmark; gross exposure (130% + 30% = 160%) measures total capital deployed and drives leverage, financing cost, and risk. A 130/30 book targets the same net market exposure as a long-only fund while using the extra gross to express more alpha through shorts, not to take on more net market risk.`,
+    trap: `Calling 130/30 "30% leveraged" by only looking at net exposure -- the net number says the book still behaves like a 100%-invested long-only fund directionally, while the actual leverage and risk being run is better reflected by the 160% gross figure.`,
+    followUp: `What happens to gross exposure if the short book's positions rally sharply? (Gross exposure drifts upward as the short leg's notional grows against unchanged capital, which is exactly the kind of drift a no-trade band or periodic rebalance is meant to catch before it breaches a stated gross cap.)`,
+  },
 ];

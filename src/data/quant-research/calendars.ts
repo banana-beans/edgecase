@@ -4279,4 +4279,25 @@ print(len(mismatch), "days where the two calendars disagree")`,
     trap: `Assuming any "US business day" calendar is interchangeable with "US exchange trading day" -- they systematically diverge on a predictable set of holidays, not just edge cases.`,
     followUp: `Does early close (1pm the day after Thanksgiving) matter for a daily-bar strategy? (Not for which days count as trading days, but it matters a lot for anything using intraday volume or a fixed end-of-day timestamp, since "close" happened hours earlier than usual.)`,
   },
+  {
+    id: "qr-calendars-20261217-normalize-tz-aware-midnight-which-timezone",
+    module: "calendars",
+    title: "normalize() on a tz-aware timestamp snaps to midnight in ITS timezone, and converting afterward can jump a calendar day",
+    difficulty: "core",
+    question: `You have a tz-aware intraday timestamp in US/Eastern and call .normalize() to get a clean "daily" key, then .tz_convert("UTC") to store it. A teammate does the two calls in the opposite order and gets a different date out. Who's right, and why does the order matter?`,
+    thinking: `normalize() strips the time-of-day down to midnight, but midnight IN WHATEVER TIMEZONE THE TIMESTAMP CURRENTLY HOLDS -- it doesn't reach for UTC first. Normalize-then-convert gives you US/Eastern midnight, re-expressed as whatever UTC instant that actually is (typically 4-5am UTC depending on DST), which still carries the Eastern trading day's date once you look at it correctly. Convert-then-normalize gives you the UTC calendar day of that same instant, snapped to UTC midnight -- and because Eastern midnight is already several hours into the next UTC day, this can be the SAME UTC date as the original Eastern day, or the next one, depending on the original time-of-day and DST. There's no universally "right" order; there's only "which calendar day do you actually mean," decided before either call runs.`,
+    answer: `normalize() zeroes the time while keeping the CURRENT timezone, so the two orderings produce midnight in two different zones -- not the same date relabeled. Normalize first if you want the trading day's own local date; convert first if you want the UTC calendar date that instant falls on. Pick based on which "day" the downstream join key is actually supposed to mean, and standardize the order across the codebase.`,
+    python: `import pandas as pd
+
+ts = pd.Timestamp("2026-06-15 23:30", tz="US/Eastern")  # late Eastern session
+
+normalize_then_convert = ts.normalize().tz_convert("UTC")
+convert_then_normalize = ts.tz_convert("UTC").normalize()
+
+print(normalize_then_convert)  # 2026-06-15 04:00:00+00:00 (Eastern midnight, in UTC)
+print(convert_then_normalize)  # 2026-06-16 00:00:00+00:00 (UTC midnight of the LATER day)
+# same instant to start, two different "daily" keys depending on call order`,
+    trap: `Treating normalize() as timezone-agnostic "round to midnight" and assuming the two call orders are interchangeable -- they agree only when the original time-of-day happens to be far from either zone's midnight boundary, which hides the bug until a specific time window exposes it.`,
+    followUp: `Does to_period("D") have the same ambiguity? (Yes -- to_period anchors to whatever timezone the timestamp is currently expressed in at the moment you call it, for exactly the same reason.)`,
+  },
 ];

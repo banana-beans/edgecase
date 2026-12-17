@@ -4521,4 +4521,30 @@ print(tidy)`,
     trap: `Splitting the column name on the FIRST underscore instead of the last -- fine for simple tickers, but silently wrong the moment a ticker or field name itself contains an underscore.`,
     followUp: `What if some tickers only have an open column, no close, that day? (pivot_table leaves that cell NaN automatically; just make sure downstream code treats a missing field as "not yet reported" rather than as a reshape bug.)`,
   },
+  {
+    id: "qr-data-20261217-filter-like-regex-column-select",
+    module: "data",
+    title: "DataFrame.filter(like=/regex=) for selecting a column family by name pattern",
+    difficulty: "warmup",
+    question: `Your panel has 200 columns from several feature families: mom_1m, mom_3m, mom_6m, vol_20d, vol_60d, and more, with new windows added upstream every so often. You want every momentum column to build a composite, without hand-maintaining a list. What's the idiomatic way to grab them?`,
+    thinking: `A list comprehension checking "mom" in col works, but pandas already ships this as df.filter(), which selects by column NAME pattern -- despite the name, it has nothing to do with filtering rows. filter(like=...) does a plain substring search, which is forgiving but exactly the problem: a column like momentum_flag that merely contains the same letters sneaks in too. filter(regex=...) runs re.search against each name, so anchoring with ^mom_ gets you the exact family and nothing else. Either way, the real habit to build is printing the matched column list once before trusting it in a pipeline, since a silent miss (zero columns matched) is just as costly as a silent false positive and filter() raises on neither.`,
+    answer: `df.filter(like="mom_") substring-matches column names and returns just those columns; df.filter(regex="^mom_") is the precise version when a bare substring would also catch unrelated columns. Print the matched column list once to confirm it caught exactly the intended family, since filter() returns an empty result rather than raising when nothing matches.`,
+    python: `import numpy as np
+import pandas as pd
+
+cols = ["mom_1m", "mom_3m", "mom_6m", "vol_20d", "vol_60d", "momentum_flag"]
+df = pd.DataFrame(np.random.randn(5, len(cols)), columns=cols)
+
+# substring match -- fast, but "momentum_flag" sneaks in too
+loose = df.filter(like="mom")
+print(loose.columns.tolist())  # mom_1m, mom_3m, mom_6m, momentum_flag
+
+# regex anchored to the exact prefix: nothing extra matches
+precise = df.filter(regex="^mom_")
+print(precise.columns.tolist())  # mom_1m, mom_3m, mom_6m
+
+composite = precise.mean(axis=1)`,
+    trap: `Trusting df.filter(like="mom") to mean "the momentum family" without checking what it actually returned -- a substring match catches any column name containing those letters anywhere, and filter() never raises on a false positive or an empty match.`,
+    followUp: `Does filter() work along the index instead of columns? (Yes -- pass axis=0 for a row-label substring or regex match using the same like=/regex= arguments.)`,
+  },
 ];

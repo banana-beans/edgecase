@@ -4618,4 +4618,31 @@ print(earnings)
     trap: `Using the report's calendar date as the reaction date regardless of timing -- correct for BMO, off by one trading day for AMC, which either dilutes the drift signal or silently shifts a lookahead day into the feature.`,
     followUp: `What about a report with no timing flag at all, just a date? (Treat it as unknown-timing and either drop it or conservatively assume AMC, since assuming same-day reaction risks a lookahead bug if it was actually released after the close.)`,
   },
+  {
+    id: "qr-pit-20261217-cross-sectional-normalization-stat-lookahead",
+    module: "pit",
+    title: "A feature's own timestamp is correctly lagged, but the sector average used to z-score it is drawn from TODAY's universe -- a second lookahead hiding behind a correct first one",
+    difficulty: "hard",
+    question: `You lag a quarterly fundamental ratio properly with a filing-date join, so the raw feature itself passes every PIT check you run on it. You then z-score it against its sector's mean and std before it goes into the model. The backtest still has a lookahead. Where is it?`,
+    thinking: `Lagging the raw feature only fixes the first layer of the problem -- WHEN the number itself became knowable. The second layer is what you normalize it against: if the sector mean and std are computed from TODAY's sector membership and TODAY's full history of values, that normalization statistic bakes in information that wasn't available as of the feature's own as-of date, even though the feature's own value was. A company that joined the sector later, or one that got delisted and quietly dropped from today's membership list, silently changes what "average" meant on any historical date -- and you need the point-in-time sector composition and a trailing (not full-sample) set of values to compute a normalization statistic that's actually knowable as of each date, not just the raw input to it.`,
+    answer: `Normalizing a correctly-lagged feature against a cross-sectional statistic computed from today's universe and full history reintroduces lookahead through the back door -- the stat itself wasn't knowable on the feature's as-of date. Fix: compute the sector mean/std from the point-in-time universe membership and only the data available as of each date, not today's composition or the full sample.`,
+    python: `import pandas as pd
+
+# WRONG: z-score built from today's full-sample sector stats, applied across all history
+def zscore_lookahead(df):
+    sector_mean = df.groupby("sector")["raw_ratio"].transform("mean")  # uses ALL dates, incl. future
+    sector_std = df.groupby("sector")["raw_ratio"].transform("std")
+    return (df["raw_ratio"] - sector_mean) / sector_std
+
+# RIGHT: expanding (or rolling) per-sector stats, computed only from data as-of each date,
+# over the sector's point-in-time membership on that date
+def zscore_pit(df):
+    df = df.sort_values("asof_date")
+    grp = df.groupby("sector")["raw_ratio"]
+    expanding_mean = grp.apply(lambda s: s.expanding().mean().shift(1))
+    expanding_std = grp.apply(lambda s: s.expanding().std().shift(1))
+    return (df["raw_ratio"] - expanding_mean) / expanding_std`,
+    trap: `Verifying PIT discipline only on the raw feature's own lag and declaring victory -- the normalization layer applied on top of it is a second, independent place a lookahead can hide, and it passes every check that only inspects the raw feature's timestamp.`,
+    followUp: `Does this apply to winsorization thresholds too? (Yes -- clipping at today's full-sample 1st/99th percentile has exactly the same bug; the clip bounds need to come from data knowable as of each date, same as the mean and std.)`,
+  },
 ];

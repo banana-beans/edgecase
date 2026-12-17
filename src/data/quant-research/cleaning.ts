@@ -4491,4 +4491,33 @@ print(z_robust.round(2).tolist())
     trap: `Using a fixed sigma threshold (e.g. 4 sigma) on a std that was itself computed including the outliers -- the threshold is only meaningful if the denominator wasn't contaminated by the thing you're screening for.`,
     followUp: `Does this generalize to a cross-sectional screen, flagging outlier names on a given day instead of outlier days for one name? (Yes -- same formula, just compute the median and MAD across tickers on that date instead of across dates for one ticker.)`,
   },
+  {
+    id: "qr-cleaning-20261217-cross-sectional-vs-time-series-outlier",
+    module: "cleaning",
+    title: "A return that looks unremarkable in its own history can be a glaring outlier against sector peers the same day -- time-series and cross-sectional checks catch different errors",
+    difficulty: "hard",
+    question: `A mid-cap industrial stock returns +6% on a Tuesday. That's within its own normal daily range historically, so a per-stock rolling-std or MAD filter waves it through. It turns out to be a bad tick from an FX conversion error. How did it slip past your cleaning pipeline, and what check would have caught it?`,
+    thinking: `A time-series outlier filter asks "is this move big relative to THIS STOCK'S own history" -- it has no idea what every other name did that same day, so a 6% move it's seen before passes clean even when it's wrong today. A cross-sectional check asks a different question: "is this move big relative to its PEERS on the SAME day," which catches exactly the error a time-series filter is blind to -- a lone name moving sharply while its sector, its beta-matched benchmark, and the broader market are all flat. The two checks aren't redundant; they catch different failure modes, and a mature pipeline runs both: time-series for a name quietly drifting outside its own normal range, cross-sectional for a name that's suddenly out of step with everything correlated to it.`,
+    answer: `Time-series filters (rolling MAD/std) flag a move as unusual relative to that stock's own history; cross-sectional filters flag it as unusual relative to its peers on the same day. A move that's normal-sized for the stock but completely out of step with its sector and benchmark on that date is exactly the error time-series checks miss and cross-sectional checks catch -- run both.`,
+    python: `import numpy as np
+import pandas as pd
+
+# one day's cross-section: sector peers flat, one name spikes on a bad FX tick
+rets = pd.Series(
+    {"AAA": 0.001, "BBB": -0.004, "CCC": 0.002, "DDD": 0.060, "EEE": -0.001},
+)
+
+# time-series check (not shown): DDD's own history has seen +-6% before -> passes clean
+
+# cross-sectional check: is DDD an outlier relative to TODAY's peer group?
+med = rets.median()
+mad = (rets - med).abs().median()
+robust_z = 0.6745 * (rets - med) / mad  # 0.6745 makes MAD consistent with std under normality
+
+print(robust_z.round(2))
+# DDD's robust z-score is enormous relative to a near-zero cross-section,
+# even though its own time series would never have flagged it`,
+    trap: `Running only a per-name time-series outlier filter and treating "passed" as "clean" -- it only ever compares a stock to its own past, so a move that's merely unusual relative to everything else trading that day has nothing to trip it.`,
+    followUp: `What if the whole sector really did move together that day on genuine news? (Then the cross-sectional check correctly stays quiet too -- it flags a name that's out of step with its peers, not every name that moves; a true sector-wide move shows up as low dispersion, not a high robust z-score for any one name.)`,
+  },
 ];

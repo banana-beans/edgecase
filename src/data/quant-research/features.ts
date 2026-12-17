@@ -4581,4 +4581,33 @@ print(df)`,
     trap: `Assuming rank and z-score are interchangeable "normalization" choices -- they encode genuinely different information (order vs. magnitude), and swapping one for the other changes what the downstream model can learn.`,
     followUp: `Does rank have its own failure mode? (Yes -- ties. Decide up front whether tied values should share the average rank or break ties by a secondary key like market cap, since the default tie-handling can itself inject noise.)`,
   },
+  {
+    id: "qr-features-20261217-ewm-decay-before-rank-not-after",
+    module: "features",
+    title: "Building a time-decayed cross-sectional rank: decay the raw signal, then rank -- not the other way around",
+    difficulty: "core",
+    question: `You want a cross-sectional rank feature that weighs recent observations of a noisy signal more than old ones -- a "decayed rank." Someone suggests ranking the signal each day as usual, then taking an EWM average of the daily rank values over time. Does that give you a time-decayed rank?`,
+    thinking: `pandas doesn't ship an "exponentially weighted rank" directly, so you have to build the decay yourself, and WHERE you insert it changes the answer. Averaging the RANK values over time with ewm is really just smoothing a sequence of already-discrete numbers -- it dampens day-to-day rank churn, but it has nothing to do with weighting recent raw observations more heavily, since rank() has already thrown away the magnitude information the decay needs to act on. Decaying the RAW signal first (ewm on the underlying values), and only then ranking the decayed result cross-sectionally each day, is the version that actually behaves like "recent observations count more": a name whose raw signal recently jumped gets a different decayed value, and therefore a different rank, than one whose jump happened long ago and has since decayed away.`,
+    answer: `Decay the raw signal with ewm first, then rank the decayed value cross-sectionally each day -- not the reverse. Averaging rank values over time with ewm just smooths an already-discretized number and ignores how recent the underlying signal move was; decaying first lets a recent change in the raw signal actually show up as a different rank today than an old change that's since faded.`,
+    python: `import numpy as np
+import pandas as pd
+
+dates = pd.date_range("2026-01-01", periods=6, freq="D")
+raw = pd.DataFrame(
+    {"AAA": [1, 1, 1, 5, 1, 1], "BBB": [2, 2, 2, 2, 2, 2], "CCC": [3, 3, 3, 3, 3, 3]},
+    index=dates,
+)
+
+# WRONG direction: rank each day, then smooth the rank values over time --
+# this just dampens rank churn, it doesn't weight recent raw moves more
+rank_then_decay = raw.rank(axis=1).ewm(halflife=2).mean()
+
+# RIGHT direction: decay the raw signal over time first, then rank cross-sectionally
+decay_then_rank = raw.ewm(halflife=2).mean().rank(axis=1)
+
+print(decay_then_rank.loc[dates[3]])  # AAA's recent spike shows up in today's rank
+print(decay_then_rank.loc[dates[5]])  # by two days later, the spike has already decayed`,
+    trap: `Applying ewm to the rank values instead of the raw signal -- it looks like a reasonable "smoothed rank" but it's smoothing position-in-the-cross-section, not recency of the underlying observation, which isn't the same thing as a decayed rank.`,
+    followUp: `Does the decay window interact with the universe's own turnover? (Yes -- a name that enters the universe recently has a short ewm warm-up and an artificially unstable decayed value until enough history accumulates, same caveat as any ewm feature on a growing panel.)`,
+  },
 ];

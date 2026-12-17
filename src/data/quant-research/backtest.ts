@@ -4427,4 +4427,35 @@ print(short_book[["ticker", "price_pnl", "borrow_cost", "net_pnl"]])
     trap: `Modeling transaction costs (spread, commission, market impact) but stopping there -- borrow cost is a separate, ongoing carrying cost that has nothing to do with trading in or out of the position.`,
     followUp: `What if borrow isn't even available at any price for a given name? (Model a hard "can't short" constraint for the hardest-to-borrow names rather than just a high fee -- some names simply aren't shortable at the size you want, which a backtest that only varies cost will never catch.)`,
   },
+  {
+    id: "qr-backtest-20261217-static-beta-hedge-pnl-drift",
+    module: "backtest",
+    title: "Hedging a market-neutral backtest's P&L with ONE whole-period beta mismeasures the hedge on every day the book's actual composition had already drifted from that average",
+    difficulty: "core",
+    question: `Your market-neutral backtest reports hedged P&L as portfolio_return minus beta times market_return, using a single beta estimated once over the whole backtest window. A colleague says this quietly misstates the hedge on most days. What's the mechanism, and how do you fix it?`,
+    thinking: `A single whole-period beta is a fine description of the portfolio's AVERAGE market sensitivity, but the portfolio's actual composition -- which names, at what weights -- changes every rebalance, and its true beta on any given day is the weighted average of each current holding's own beta, not a constant. On a day the book happens to be tilted toward higher-beta names relative to its own average, subtracting the flat average beta under-hedges that day's market move and leaves real systematic exposure masquerading as alpha in the hedged P&L. This is a backtest-mechanics bug distinct from the usual "how do you estimate beta" question -- even with a perfectly estimated AVERAGE beta, using it as a constant multiplier ignores that the hedge ratio needs to track the portfolio's time-varying composition, recomputed at the same frequency as the rebalance itself.`,
+    answer: `A constant whole-period beta under- or over-hedges on any day the portfolio's actual holdings have drifted from its average composition, since true portfolio beta is the weighted average of each current holding's own beta and changes every rebalance. Fix: recompute portfolio beta at each rebalance from current weights and each name's own (rolling) beta, and subtract THAT day's beta times that day's market return, not one fixed constant for the whole backtest.`,
+    python: `import numpy as np
+import pandas as pd
+
+dates = pd.date_range("2026-01-01", periods=4, freq="D")
+weights = pd.DataFrame(
+    {"AAA": [0.5, 0.2, 0.2, 0.5], "BBB": [-0.5, -0.2, -0.2, -0.5]}, index=dates
+)
+name_beta = pd.Series({"AAA": 1.4, "BBB": 0.6})  # each name's own beta, held fixed here for clarity
+mkt_ret = pd.Series([0.01, -0.02, 0.015, -0.01], index=dates)
+port_ret = pd.Series([0.012, -0.004, 0.009, -0.014], index=dates)
+
+# WRONG: one flat beta for the whole period
+flat_beta = (weights @ name_beta).mean()
+hedged_wrong = port_ret - flat_beta * mkt_ret
+
+# RIGHT: today's beta from today's actual weights
+daily_beta = (weights * name_beta).sum(axis=1)
+hedged_right = port_ret - daily_beta * mkt_ret
+
+print(pd.DataFrame({"flat_beta_hedge": hedged_wrong, "daily_beta_hedge": hedged_right}))`,
+    trap: `Treating "we estimated beta correctly" as the end of the discussion -- a correctly-estimated AVERAGE beta is still the wrong number to subtract on any day the book's live composition doesn't match the average that produced it.`,
+    followUp: `Does this matter more for a high-turnover book or a low-turnover one? (More for high-turnover -- composition drifts further from its own historical average between any two rebalances, so a stale flat beta goes stale faster.)`,
+  },
 ];
