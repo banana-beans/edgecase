@@ -4645,4 +4645,31 @@ def zscore_pit(df):
     trap: `Verifying PIT discipline only on the raw feature's own lag and declaring victory -- the normalization layer applied on top of it is a second, independent place a lookahead can hide, and it passes every check that only inspects the raw feature's timestamp.`,
     followUp: `Does this apply to winsorization thresholds too? (Yes -- clipping at today's full-sample 1st/99th percentile has exactly the same bug; the clip bounds need to come from data knowable as of each date, same as the mean and std.)`,
   },
+  {
+    id: "qr-pit-20261218-macro-release-first-print-vs-revised-vintage",
+    module: "pit",
+    title: "Backtesting against the latest-revised macro print instead of the as-first-released vintage value is look-ahead bias through revision, not a timing-lag bug",
+    difficulty: "core",
+    question: `Your signal trades the day after each nonfarm payrolls release. You pull payrolls from a standard macro database that stores one value per reference month -- whatever the latest revision happens to be. Backtested this way, the strategy's Sharpe looks great. What's wrong with the data source, and what would you need instead?`,
+    thinking: `Macro series get revised repeatedly after their first release -- payrolls can move by well over 100,000 jobs between the initial print and later revisions -- and a database that simply overwrites each reference month's value with the latest revision is handing your backtest information that wasn't knowable on the actual trade date. This looks structurally identical to the fundamentals-restatement problem, but it's easy to miss for macro data specifically, because a macro series LOOKS like one clean number per month with no obvious "as-of" dimension unless you go looking for a vintage source. The fix is a vintage (ALFRED-style, not FRED-style) dataset that stores the value exactly as originally published, keyed by both the reference period it describes and the date it was released, so you can join on release date and recover only the first-print value that was actually public on your trade date.`,
+    answer: `A standard macro database overwrites each reference period with its most recent revision, so backtesting against it uses revision information that wasn't known at the trade date -- look-ahead bias through revision, not a lag problem. Fix it by sourcing vintage data (e.g. ALFRED rather than FRED) that preserves the value as originally reported, keyed by release date, and join on that first-print value instead of the latest revised one.`,
+    python: `import pandas as pd
+
+# a vintage table: one row per (reference_period, release_date, value_as_of_that_release)
+vintages = pd.DataFrame({
+    "reference_period": ["2026-05", "2026-05", "2026-05"],
+    "release_date": pd.to_datetime(["2026-06-05", "2026-07-03", "2026-08-07"]),
+    "payrolls_level": [180_000, 212_000, 205_000],  # first print, then two revisions
+})
+
+trade_date = pd.Timestamp("2026-06-06")  # the day after the FIRST release
+
+# the value knowable on trade_date is whatever was released ON OR BEFORE it --
+# never a later revision, even though it's sitting in the same table
+known_as_of_trade = vintages[vintages["release_date"] <= trade_date]
+first_print = known_as_of_trade.sort_values("release_date").iloc[-1]["payrolls_level"]
+print(first_print)  # 180000 -- NOT the later-revised 212000 or 205000`,
+    trap: `Reasoning that "the data only updates once a month, so there's no point-in-time issue" -- the bug has nothing to do with update frequency; it's that the value for a given reference period gets overwritten in place after the fact, so a low-frequency series can carry exactly the same look-ahead risk as a high-frequency one.`,
+    followUp: `Does the same issue apply to seasonal adjustment? (Yes, and it compounds -- the seasonal-adjustment factors themselves get revised periodically, so even an "as first reported" non-seasonally-adjusted figure, re-adjusted later with updated factors, can differ from what was actually published as the seasonally-adjusted number on release day.)`,
+  },
 ];

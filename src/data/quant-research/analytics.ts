@@ -4472,4 +4472,35 @@ print("total excess return:", round(total_excess, 4))`,
     trap: `Reflexively comparing every strategy's return to "the market" regardless of its mandate -- a benchmark should represent the return available from NOT running the strategy's specific bet, and for a market-neutral book that's cash, not an equity index it was deliberately built to avoid correlating with.`,
     followUp: `What's the analogous mistake for a benchmark-relative long-only mandate? (Comparing it to cash instead of its stated benchmark -- there the S&P (or whatever index it's mandated against) is the right comparison, and Information Ratio, not Sharpe against cash, is the metric that matches that mandate.)`,
   },
+  {
+    id: "qr-analytics-20261218-time-weighted-vs-dollar-weighted-return",
+    module: "analytics",
+    title: "A large subscription right before a strong quarter can make the fund-level return diverge sharply from what an investor present the whole period actually earned -- time-weighted versus dollar-weighted return",
+    difficulty: "hard",
+    question: `Your fund's AUM grew from $100M to $150M mid-year because of a large new subscription, arriving right before a strong quarter. The PM reports a 25% return for the year. An investor who was invested since January computes their own personal return and gets 14%. Both numbers can be correct at the same time -- why, and which one belongs on a marketing tearsheet versus on that individual investor's statement?`,
+    thinking: `This is the distinction between time-weighted return (TWR) and dollar-weighted (money-weighted) return, which is essentially an IRR on the fund's cash flows. TWR breaks the period into sub-periods at every external cash flow, compounds each sub-period's percentage return, and deliberately ignores how much money was actually in the fund during each sub-period -- which isolates the manager's skill from the TIMING of flows the manager doesn't control. MWR/IRR does the opposite on purpose: it weights each sub-period's return by how much capital was actually at risk during it, so a large subscription landing right before a strong quarter mechanically pulls the fund-level MWR toward that quarter's return, even though an investor who held the whole year experienced a smaller blended result because their own capital was exposed to the weaker early months too. Neither number is wrong -- they're answering different questions, and GIPS-style reporting mandates TWR specifically so one manager's track record is comparable to another's without being distorted by whatever flow timing happened to occur.`,
+    answer: `This is time-weighted return (TWR) versus dollar-weighted/money-weighted return (MWR, essentially an IRR). TWR compounds sub-period returns split at each cash flow while ignoring flow size, isolating manager skill from flow timing; MWR weights returns by how much capital was actually invested when they occurred, so a large subscription right before a strong quarter pulls the fund-level MWR above what a full-period investor actually earned. GIPS-compliant marketing reports TWR for cross-manager comparability; an individual investor's own statement should reflect their personal MWR/IRR on their own capital.`,
+    python: `import numpy as np
+import numpy_financial as npf
+
+# quarterly fund values and one large mid-year subscription
+values = [100, 108, 150, 172, 190]       # fund value at each quarter boundary ($M)
+flows =  [0,   0,   40,  0,   0]          # external subscription of $40M before Q3
+
+# time-weighted: compound each sub-period's return, net of that period's own flow
+sub_period_returns = []
+for i in range(1, len(values)):
+    start = values[i - 1]
+    end = values[i] - flows[i]  # strip the flow back out before computing that period's return
+    sub_period_returns.append(end / start - 1)
+twr = np.prod([1 + r for r in sub_period_returns]) - 1
+
+# dollar-weighted: solve for the IRR of (initial value), flows, and ending value as cash flows
+cashflows = [-values[0]] + [-f for f in flows[1:]] + [values[-1]]
+mwr = npf.irr(cashflows)
+
+print("TWR:", round(twr, 4), "  MWR (IRR):", round(mwr, 4))`,
+    trap: `Reporting a single fund-level blended return number to an individual investor as if it were their own personal return -- when their own capital's flow timing differs from the fund's composite flow timing, the two figures are genuinely different numbers, and handing over the wrong one misrepresents what that investor actually experienced.`,
+    followUp: `What does strict GIPS compliance require about WHEN the portfolio gets valued for TWR purposes? (Valuing the portfolio at every external cash flow date, not just at month-end -- approximated in practice by valuing at least daily, since a large flow landing mid-month and only being split at month-end reintroduces exactly the same distortion TWR is meant to remove.)`,
+  },
 ];

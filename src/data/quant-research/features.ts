@@ -4610,4 +4610,37 @@ print(decay_then_rank.loc[dates[5]])  # by two days later, the spike has already
     trap: `Applying ewm to the rank values instead of the raw signal -- it looks like a reasonable "smoothed rank" but it's smoothing position-in-the-cross-section, not recency of the underlying observation, which isn't the same thing as a decayed rank.`,
     followUp: `Does the decay window interact with the universe's own turnover? (Yes -- a name that enters the universe recently has a short ewm warm-up and an artificially unstable decayed value until enough history accumulates, same caveat as any ewm feature on a growing panel.)`,
   },
+  {
+    id: "qr-features-20261218-cross-sectional-zscore-zero-std",
+    module: "features",
+    title: "Cross-sectional z-scoring a thin or degenerate universe divides by a std of zero, producing inf/NaN that silently poisons downstream aggregates",
+    difficulty: "warmup",
+    question: `You z-score a feature cross-sectionally each day: (x - x.mean()) / x.std(), computed across all names trading that day. On a day where the universe only has two names with the same rounded value, you start seeing inf or NaN downstream, many days later, in a feature that's supposed to always be finite. What's happening, and what's the fix?`,
+    thinking: `std() can legitimately come out to exactly zero -- either a genuinely thin universe that day (only one or two names, or all of them tied), or a feature that happens to be constant across the whole cross-section that day (a flag everyone shares, say). Dividing by zero std turns into NaN (0/0) or inf (nonzero/0), and because this is a vectorized operation, it doesn't raise -- it just sits there until some downstream aggregate (a sum, a correlation) touches it and produces garbage with no obvious connection back to the original cause. The fix isn't to suppress the divide, it's to make "no cross-sectional signal today" an explicit, visible state: require a minimum number of names and a minimum std floor before z-scoring a given day at all, and set the whole day to NaN with a count you can monitor in a coverage report, rather than letting the division run unguarded.`,
+    answer: `std() can be exactly zero on a thin or degenerate cross-section, and dividing by zero silently produces inf or NaN rather than raising -- it then corrupts whichever downstream aggregate first touches it, often far from the original day. Guard explicitly: require a minimum cross-sectional count and a minimum std threshold before z-scoring a day, and set the whole day's z-scores to NaN (tracked in a coverage metric) when the guard fails, instead of letting an unguarded division run.`,
+    python: `import numpy as np
+import pandas as pd
+
+dates = pd.date_range("2026-01-01", periods=3, freq="D")
+# day 2 only has two names, both tied at the same value -- std is exactly 0
+panel = pd.DataFrame(
+    {"AAA": [1.0, 5.0, 2.0], "BBB": [2.0, 5.0, 3.0], "CCC": [3.0, np.nan, 4.0]},
+    index=dates,
+)
+
+MIN_NAMES = 3
+MIN_STD = 1e-8
+
+counts = panel.notna().sum(axis=1)
+stds = panel.std(axis=1)
+valid_day = (counts >= MIN_NAMES) & (stds > MIN_STD)
+
+z = panel.sub(panel.mean(axis=1), axis=0).div(stds, axis=0)
+z.loc[~valid_day, :] = np.nan  # make "no signal that day" explicit, not inf/NaN by accident
+
+print(z)
+print("days dropped by the guard:", (~valid_day).sum())`,
+    trap: `Patching the symptom with np.where(std == 0, 0, ...) to zero out the z-score instead of flagging the day as missing -- a 0 reads downstream as "this name is exactly average that day," when the honest statement is "there was no usable cross-sectional spread to score against."`,
+    followUp: `How would you pick MIN_NAMES in practice? (Tie it to whatever downstream step consumes the feature -- e.g. if it feeds a decile rank, you need enough names for deciles to be meaningful at all, not just enough to avoid a literal division error.)`,
+  },
 ];

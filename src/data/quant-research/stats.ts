@@ -4683,4 +4683,37 @@ print(round(dsr, 3))
     trap: `Running the order-level design, seeing a clean-looking average slippage difference, and trusting it -- the contamination doesn't show up as noise you can average away, it's a systematic bias that pushes both arms' numbers toward each other exactly on the days they collide.`,
     followUp: `What if you don't have enough volume to cluster by stock without losing power? (Cluster by day instead and accept a longer test window, or use a stratified day-level design that alternates which arm gets priority on contested names, but never go back to pure order-level randomization for names liquid enough that both algos plausibly trade them simultaneously.)`,
   },
+  {
+    id: "qr-stats-20261218-whites-reality-check-correlated-trials",
+    module: "stats",
+    title: "White's Reality Check block-bootstraps correlated strategy variants directly, instead of assuming an independent trial count the way the deflated Sharpe ratio does",
+    difficulty: "hard",
+    question: `You backtested 500 variants of a signal -- different lookback windows, different thresholds -- and the best one has a Sharpe of 1.8. A colleague says you need to correct for having picked the best of 500. How is that correction different from the deflated Sharpe ratio you already know, and why might it matter a lot here specifically?`,
+    thinking: `The deflated Sharpe ratio corrects analytically: it assumes (or estimates) a trial count N and the variance of Sharpes across trials, then computes the expected maximum of N correlated-Gaussian draws to set a higher bar for "genuinely significant." That formula needs a trial count and a correlation structure as inputs -- and 500 lookback/threshold variants are usually highly correlated with each other (lookback=20 and lookback=21 produce nearly the same return stream), so treating them as 500 independent trials overstates how much correction is actually warranted. White's Reality Check sidesteps the independence assumption entirely: it block-bootstraps the ACTUAL historical return streams of all 500 variants together, preserving their true cross-correlation and serial dependence, and directly asks what fraction of bootstrap resamples produce a best-of-500 Sharpe at least as high as the observed 1.8. That empirical p-value is correct regardless of how correlated the trials turn out to be, because the resampling itself carries that correlation -- no independence assumption to get wrong.`,
+    answer: `Deflated Sharpe corrects analytically using an assumed trial count and independence structure, which breaks down when your 500 variants are highly correlated with each other. White's Reality Check instead block-bootstraps the realized return streams of all 500 variants jointly, preserving their actual correlation and autocorrelation, and computes an empirical p-value for the best-of-500 result directly from the resampling -- with no independence assumption to misjudge.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+n_days, n_variants, block = 500, 500, 10
+
+# toy correlated variants: a common factor plus small idiosyncratic noise,
+# standing in for "lookback=20 and lookback=21 behave almost identically"
+common = rng.normal(0, 0.01, n_days)
+variant_returns = common[:, None] + rng.normal(0, 0.002, (n_days, n_variants))
+observed_best_sharpe = (variant_returns.mean(0) / variant_returns.std(0) * np.sqrt(252)).max()
+
+def block_bootstrap_best_sharpe(returns, block):
+    n = len(returns)
+    starts = rng.integers(0, n - block, size=n // block)
+    idx = np.concatenate([np.arange(s, s + block) for s in starts])
+    sample = returns[idx]
+    sharpes = sample.mean(0) / sample.std(0) * np.sqrt(252)
+    return sharpes.max()
+
+boot_best = np.array([block_bootstrap_best_sharpe(variant_returns, block) for _ in range(200)])
+p_value = (boot_best >= observed_best_sharpe).mean()
+print(round(observed_best_sharpe, 2), round(p_value, 3))`,
+    trap: `Plugging 500 straight into the deflated Sharpe formula as "number of independent trials" without checking how correlated those trials' return streams actually are -- near-duplicate variants should count as far fewer effective independent tests than the raw count suggests, so the analytic correction can be badly miscalibrated relative to what resampling the real data would show.`,
+    followUp: `What does Hansen's SPA (Superior Predictive Ability) test improve on top of the Reality Check? (It down-weights or drops variants that couldn't plausibly have beaten the benchmark in the first place, rather than letting every one of the 500 -- including obviously bad ones -- dilute the test's power the way the original Reality Check does.)`,
+  },
 ];

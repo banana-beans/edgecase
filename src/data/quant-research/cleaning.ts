@@ -4520,4 +4520,35 @@ print(robust_z.round(2))
     trap: `Running only a per-name time-series outlier filter and treating "passed" as "clean" -- it only ever compares a stock to its own past, so a move that's merely unusual relative to everything else trading that day has nothing to trip it.`,
     followUp: `What if the whole sector really did move together that day on genuine news? (Then the cross-sectional check correctly stays quiet too -- it flags a name that's out of step with its peers, not every name that moves; a true sector-wide move shows up as low dispersion, not a high robust z-score for any one name.)`,
   },
+  {
+    id: "qr-cleaning-20261218-gbx-pence-vs-gbp-pounds-mismatch",
+    module: "cleaning",
+    title: "LSE equities quoted in pence (GBX) versus pounds (GBP) is a currency-convention mismatch baked into the exchange, not a bad tick",
+    difficulty: "hard",
+    question: `You're building a cross-listed universe that includes London Stock Exchange names. One vendor's feed shows a price of 450.00 for a given LSE-listed stock on a given day; a second vendor shows 4.50 for the same ticker, same day. Both feeds label the currency "GBP". What's actually going on, and how do you handle it systematically across your whole universe rather than ticker by ticker?`,
+    thinking: `This isn't a bad print from either vendor -- it's the London Stock Exchange's own quoting convention. Most LSE equities are quoted in pence (GBX, sometimes written GBp), not pounds sterling (GBP), with 100 pence to the pound, and vendors are inconsistent about whether their "currency" field actually distinguishes GBX from GBP or just defaults to GBP regardless. Left unhandled, this is a silent 100x error anywhere price gets multiplied by shares into notional, or anywhere a GBP-denominated price gets FX-converted as if it were already in pounds. The fix has to be systematic, not per-ticker: establish one canonical currency convention per instrument from a trusted reference (exchange-segment metadata, or a sanity ratio check against a known price level), then assert at ingestion time that every incoming vendor row matches that canonical convention, converting whichever side doesn't -- rather than trusting any single vendor's currency label.`,
+    answer: `This is the LSE's pence-versus-pounds (GBX vs GBP) quoting convention, not a data error -- most LSE equities trade in pence, and vendors are frequently sloppy about labeling GBX distinctly from GBP. Fix it by establishing one canonical currency per instrument from a trusted reference source, then asserting at ingestion that every vendor's incoming price matches that convention (flagging anything off by roughly a factor of 100), converting as needed rather than trusting any single vendor's currency field.`,
+    python: `import pandas as pd
+
+# two vendor rows for the same LSE name, same day, both labeled GBP
+rows = pd.DataFrame({
+    "vendor": ["vendor_a", "vendor_b"],
+    "ticker": ["LSE_CO", "LSE_CO"],
+    "price": [450.00, 4.50],
+    "currency_label": ["GBP", "GBP"],
+})
+
+canonical_pence_price = 450.00  # established once from a trusted reference source
+
+# flag any row whose price differs from canonical by roughly a factor of 100,
+# in either direction -- that's the GBX/GBP mismatch signature, not noise
+ratio = rows["price"] / canonical_pence_price
+is_likely_pounds_mislabeled_as_pence = (ratio - 0.01).abs() < 0.001
+rows["corrected_price_pence"] = rows["price"].where(
+    ~is_likely_pounds_mislabeled_as_pence, rows["price"] * 100
+)
+print(rows[["vendor", "price", "corrected_price_pence"]])`,
+    trap: `Trusting the vendor's own currency_label field as ground truth -- GBX-vs-GBP mislabeling is exactly the kind of error that field most often carries, so using it to decide whether conversion is needed just propagates the same mistake into notional and P&L calculations undetected.`,
+    followUp: `Are there other exchanges with the same pattern? (Yes -- South Africa quotes many equities in cents (ZAc) against the rand (ZAR) the same way, and a handful of other markets have analogous major-unit-vs-minor-unit quoting conventions; the fix is the same, establish and assert a canonical convention per instrument rather than trusting any one feed's label.)`,
+  },
 ];

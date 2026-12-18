@@ -4547,4 +4547,43 @@ composite = precise.mean(axis=1)`,
     trap: `Trusting df.filter(like="mom") to mean "the momentum family" without checking what it actually returned -- a substring match catches any column name containing those letters anywhere, and filter() never raises on a false positive or an empty match.`,
     followUp: `Does filter() work along the index instead of columns? (Yes -- pass axis=0 for a row-label substring or regex match using the same like=/regex= arguments.)`,
   },
+  {
+    id: "qr-data-20261218-json-normalize-nested-fundamentals",
+    module: "data",
+    title: "Flattening nested vendor JSON fundamentals (financials.income_statement.revenue-style keys) with json_normalize instead of hand-written recursion",
+    difficulty: "core",
+    question: `A fundamentals vendor returns one JSON object per company, with fields nested several levels deep -- something like a ticker at the top, then a financials key holding an income_statement dict and a balance_sheet dict, each holding line items. You get a list of these objects, one per company, and need a single flat DataFrame with one row per company. What's the right pandas tool, and what should you check before trusting the result?`,
+    thinking: `This is exactly what pd.json_normalize exists for -- it walks nested dicts and produces one flat column per leaf value, joining the path with a separator (a dot by default), and it accepts a whole list of these objects directly, no manual recursive walk needed. If a nested field is itself a list of records (say, a list of quarterly line items instead of a single annual dict), record_path explodes that list into rows while meta carries the sibling top-level fields (ticker, as-of date) along with each exploded row. The real risk isn't the mechanics, it's schema drift: vendor JSON for different companies is rarely perfectly uniform, so one company missing a balance_sheet key entirely doesn't raise -- it just produces NaN for every column under that path for that row. Always print and diff the resulting column set against what you expected before trusting the shape.`,
+    answer: `pd.json_normalize(records) flattens nested dicts into dot-joined columns and handles a list of such objects directly. For a nested list-of-records field, pass record_path to explode it and meta to carry sibling top-level fields through. The real hazard is schema drift across records -- a missing nested key for one company silently becomes NaN rather than an error, so diff the resulting column set against what you expect instead of assuming the shape held.`,
+    python: `import pandas as pd
+
+records = [
+    {
+        "ticker": "AAPL",
+        "financials": {
+            "income_statement": {"revenue": 394328, "cogs": 223546},
+            "balance_sheet": {"total_assets": 364980},
+        },
+    },
+    {
+        "ticker": "SMALLCO",
+        "financials": {
+            "income_statement": {"revenue": 1200, "cogs": 900},
+            # balance_sheet missing entirely for this vendor row
+        },
+    },
+]
+
+flat = pd.json_normalize(records, sep=".")
+print(flat.columns.tolist())
+# ['ticker', 'financials.income_statement.revenue',
+#  'financials.income_statement.cogs', 'financials.balance_sheet.total_assets']
+
+# SMALLCO's missing balance_sheet becomes NaN, not an error -- check coverage
+# before assuming every column is populated for every row
+missing_by_col = flat.isna().sum()
+print(missing_by_col[missing_by_col > 0])`,
+    trap: `Writing a custom recursive flatten() function to walk the nested dict by hand -- json_normalize already does this, is tested against edge cases (lists, mixed depth), and the hand-rolled version tends to break silently the first time a vendor's nesting depth varies row to row.`,
+    followUp: `What if one company's blob nests a list of quarterly entries under financials, but another company's blob has only a flat annual dict at that same key? (record_path expects that path to resolve the same way for every record, so a genuinely mixed schema needs splitting into per-schema subsets, normalizing each separately, then concatenating -- not one normalize call over the whole mixed list.)`,
+  },
 ];

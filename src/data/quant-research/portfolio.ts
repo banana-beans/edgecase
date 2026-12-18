@@ -4475,4 +4475,33 @@ print(np.diag(ledoit_wolf_shrink(sample_cov)).round(4))     # shrunk -- pulled b
     trap: `Calling 130/30 "30% leveraged" by only looking at net exposure -- the net number says the book still behaves like a 100%-invested long-only fund directionally, while the actual leverage and risk being run is better reflected by the 160% gross figure.`,
     followUp: `What happens to gross exposure if the short book's positions rally sharply? (Gross exposure drifts upward as the short leg's notional grows against unchanged capital, which is exactly the kind of drift a no-trade band or periodic rebalance is meant to catch before it breaches a stated gross cap.)`,
   },
+  {
+    id: "qr-portfolio-20261218-share-rounding-residual-cash-drag",
+    module: "portfolio",
+    title: "Rounding target weights to whole shares leaves a residual cash drag that's negligible for a large book and material for a small one",
+    difficulty: "warmup",
+    question: `Your optimizer outputs target weights that sum to exactly 1.0. When you convert those weights to whole-share counts (no fractional shares allowed) and multiply back out by price, the resulting dollar exposure doesn't sum to your intended notional. Why does this happen, and how much should you actually worry about it?`,
+    thinking: `Rounding each name's target share count to the nearest whole number introduces a small, roughly independent error per name -- on the order of plus-or-minus half a share's dollar value, in either direction. Whether that adds up to something you care about depends entirely on position size relative to a single share's value: for a $10M book spread across 500 large-cap names at roughly $20,000 average position size, a half-share rounding error is a rounding error, genuinely negligible. For a $50,000 book spread across the same 500 names, the target position in many names is itself only a few shares, so rounding error is a large fraction of the position, not a footnote -- and some target positions round to zero shares entirely, making the intended weight simply unachievable. This is a capital-size problem, not a universal bug, and the right response either way is to track the leftover cash explicitly rather than silently absorb it.`,
+    answer: `Rounding each target share count to a whole number leaves a per-name residual of roughly plus-or-minus half a share's value, which is negligible for a large book with large average position sizes but can be a meaningful fraction of a small book's capital, where target positions may be only a handful of shares or round to zero entirely. Track the resulting leftover cash explicitly -- sweep it into the most liquid positions or hold it -- rather than treating the mismatch as noise that nets out on its own.`,
+    python: `import pandas as pd
+
+prices = pd.Series({"AAA": 187.32, "BBB": 42.10, "CCC": 915.80})
+target_weights = pd.Series({"AAA": 0.40, "BBB": 0.35, "CCC": 0.25})
+
+capital = 50_000  # a small book -- watch the rounding bite here
+target_dollars = target_weights * capital
+target_shares = (target_dollars / prices).round()  # whole shares only
+
+realized_dollars = target_shares * prices
+leftover_cash = capital - realized_dollars.sum()
+
+print(pd.DataFrame({
+    "target_$": target_dollars.round(2),
+    "shares": target_shares,
+    "realized_$": realized_dollars.round(2),
+}))
+print("leftover cash:", round(leftover_cash, 2), "  (", round(100 * leftover_cash / capital, 2), "% of capital )")`,
+    trap: `Assuming the rounding residual always nets out to roughly zero because the errors are symmetric across names -- true in expectation averaged over many rebalances and many names, but any single rebalance has a real, computable leftover cash number that should be tracked, not assumed away.`,
+    followUp: `How does this get worse in a market that trades in round lots of 100 shares rather than single shares? (The same effect, scaled up by two orders of magnitude -- a position that rounds to the nearest lot of 100 can be off from its target dollar notional by up to half a lot's value, which for a mid-priced stock is a much bigger absolute and percentage error than single-share rounding.)`,
+  },
 ];

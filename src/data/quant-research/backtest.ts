@@ -4458,4 +4458,33 @@ print(pd.DataFrame({"flat_beta_hedge": hedged_wrong, "daily_beta_hedge": hedged_
     trap: `Treating "we estimated beta correctly" as the end of the discussion -- a correctly-estimated AVERAGE beta is still the wrong number to subtract on any day the book's live composition doesn't match the average that produced it.`,
     followUp: `Does this matter more for a high-turnover book or a low-turnover one? (More for high-turnover -- composition drifts further from its own historical average between any two rebalances, so a stale flat beta goes stale faster.)`,
   },
+  {
+    id: "qr-backtest-20261218-order-size-exceeds-bar-volume-participation-cap",
+    module: "backtest",
+    title: "Assuming full fill at a bar's VWAP regardless of order size silently removes the capacity constraint a real strategy would run into",
+    difficulty: "core",
+    question: `Your backtest assumes every order fills completely at the bar's VWAP, no matter how large the order is relative to that bar. For a strategy that wants to trade 50,000 shares in a bar where only 80,000 shares traded in total that day, is that assumption a problem -- and if so, how do you fix it in a vectorized (not event-driven) backtest?`,
+    thinking: `Wanting 50,000 of an 80,000-share bar means being 62.5% of that bar's entire volume, and no real market lets you trade that large a fraction of a bar without moving the price against you or simply not getting fully filled at all -- the clean single VWAP print the backtest assumes doesn't exist at that participation level. This single assumption is really a disguised capacity question: a backtest with no cap on participation can make a strategy look great at far more AUM than it could actually trade, because it's quietly assuming unlimited liquidity. The practical vectorized fix is a participation-rate cap -- assume you can only capture some fraction (commonly 10-20%) of a bar's historical volume -- then size the achievable fill as the minimum of desired size and that cap, carrying any unfilled remainder forward into subsequent bars instead of pretending it all executed at once.`,
+    answer: `Assuming full fill ignores that trading a large fraction of a bar's volume would move price and likely couldn't be filled cleanly in reality. Fix it with a participation-rate cap -- never assume you capture more than roughly 10-20% of a bar's historical volume -- size the fill as min(desired size, cap times bar volume), and carry any unfilled remainder into subsequent bars rather than assuming instant full execution.`,
+    python: `import pandas as pd
+
+bar_volume = pd.Series([80_000, 95_000, 60_000, 110_000], name="volume")
+desired_order = 50_000
+PARTICIPATION_CAP = 0.15  # never assume more than 15% of a bar's volume
+
+remaining = desired_order
+fills = []
+for vol in bar_volume:
+    cap_this_bar = vol * PARTICIPATION_CAP
+    filled = min(remaining, cap_this_bar)
+    fills.append(filled)
+    remaining -= filled
+    if remaining <= 0:
+        break
+
+print(pd.Series(fills, name="filled"))
+print("shares still unfilled after available bars:", round(remaining))`,
+    trap: `Treating this purely as a one-time correctness fix rather than a capacity question -- a backtest with no participation cap doesn't just mis-price one trade, it silently inflates the AUM at which the whole strategy appears to work, because unlimited execution at any size was baked into every fill from the start.`,
+    followUp: `How does the participation cap change the strategy's capacity curve? (Lower the cap and the same signal needs more bars -- more calendar time -- to execute the same target size, which slows entries and exits and typically erodes the measured Sharpe as AUM scales up; plotting Sharpe against assumed AUM under a fixed cap is exactly how you'd estimate a strategy's real capacity.)`,
+  },
 ];

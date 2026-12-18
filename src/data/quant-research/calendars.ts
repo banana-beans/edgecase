@@ -4300,4 +4300,30 @@ print(convert_then_normalize)  # 2026-06-16 00:00:00+00:00 (UTC midnight of the 
     trap: `Treating normalize() as timezone-agnostic "round to midnight" and assuming the two call orders are interchangeable -- they agree only when the original time-of-day happens to be far from either zone's midnight boundary, which hides the bug until a specific time window exposes it.`,
     followUp: `Does to_period("D") have the same ambiguity? (Yes -- to_period anchors to whatever timezone the timestamp is currently expressed in at the moment you call it, for exactly the same reason.)`,
   },
+  {
+    id: "qr-calendars-20261218-period-groupby-month-end-rebalance",
+    module: "calendars",
+    title: "Pulling exact month-end rebalance dates from an already-filtered trading calendar with to_period, instead of rolling a calendar month-end back to the nearest business day",
+    difficulty: "warmup",
+    question: `You rebalance a portfolio on the last trading day of each month. Given a DatetimeIndex that's already filtered down to actual trading days (holidays and weekends removed), what's the simplest correct way to pull out just the month-end rebalance dates?`,
+    thinking: `Two approaches look similar but aren't. The calendar-offset approach rolls each date forward to the nearest pd.offsets.MonthEnd, but a calendar month-end can land on a Saturday or a holiday, so you'd then need a second step rolling that back to the nearest actual trading day -- easy to forget, and wrong until you add it. The simpler approach works FROM the trading-day index you already have: group it by month using idx.to_period("M") and take the max timestamp within each group. Since every candidate value in that max() is already a timestamp drawn from your trading calendar, the result is guaranteed to be an actual trading day by construction -- there's no separate rollback step to remember or get wrong.`,
+    answer: `Group the trading-day index by its month Period (idx.to_period("M")) and take the max date in each group -- that's always an actual trading day, since it's selected from the trading-day index itself. Computing a calendar month-end with pd.offsets.MonthEnd and rolling it onto your calendar is an extra, easy-to-forget step and the wrong place to start.`,
+    python: `import pandas as pd
+
+# a trading calendar with Jan 31 falling on a holiday (so Jan 30 is the real last trading day)
+trading_days = pd.DatetimeIndex([
+    "2026-01-28", "2026-01-29", "2026-01-30",   # Jan 31 is a holiday, correctly absent
+    "2026-02-26", "2026-02-27",
+])
+
+month_end_dates = (
+    pd.Series(trading_days, index=trading_days)
+    .groupby(trading_days.to_period("M"))
+    .max()
+)
+print(month_end_dates.tolist())
+# [Timestamp('2026-01-30'), Timestamp('2026-02-27')] -- both real trading days`,
+    trap: `Computing pd.offsets.MonthEnd().rollforward(date) against a trading-calendar index and using that result directly -- it gives the calendar month-end, which can be a weekend or holiday, so it needs its own separate "roll back to nearest business day" step that's easy to skip.`,
+    followUp: `How would you adapt this for a semi-monthly rebalance near the 15th instead of month-end? (Build a similar grouping key that buckets each date into "first half" or "second half" of its month -- e.g. compare day-of-month to 15 -- then take max per bucket the same way, still selecting only from dates already in the trading calendar.)`,
+  },
 ];
