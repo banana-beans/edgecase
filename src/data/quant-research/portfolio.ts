@@ -4504,4 +4504,37 @@ print("leftover cash:", round(leftover_cash, 2), "  (", round(100 * leftover_cas
     trap: `Assuming the rounding residual always nets out to roughly zero because the errors are symmetric across names -- true in expectation averaged over many rebalances and many names, but any single rebalance has a real, computable leftover cash number that should be tracked, not assumed away.`,
     followUp: `How does this get worse in a market that trades in round lots of 100 shares rather than single shares? (The same effect, scaled up by two orders of magnitude -- a position that rounds to the nearest lot of 100 can be off from its target dollar notional by up to half a lot's value, which for a mid-priced stock is a much bigger absolute and percentage error than single-share rounding.)`,
   },
+  {
+    id: "qr-portfolio-20261219-near-collinear-pair-optimizer-extreme-offset",
+    module: "portfolio",
+    title: "Two highly correlated names in a covariance matrix make a mean-variance optimizer load up extreme, offsetting long/short positions in that pair, driven by estimation noise rather than any real opportunity",
+    difficulty: "hard",
+    question: `A mean-variance optimizer, run on a 50-name universe, produces a portfolio that's mostly sensible except for two very similar large-cap bank stocks, which it wants to go enormously long one and enormously short the other -- positions many times larger than anything else in the book. The two stocks have a historical return correlation of 0.97. What is the optimizer actually doing, and why does it concentrate risk exactly where the inputs are least trustworthy?`,
+    thinking: `Think about what near-perfect correlation means for the optimizer's math, not just intuitively. Two assets with correlation near 1 are close to redundant in true risk space -- a long position in one and an equal-sized short in the other should have risk close to zero, since most of each asset's variance is the SAME systematic component that cancels. The optimizer, chasing the best risk-adjusted return it can construct, finds that this near-zero-risk combination is an almost-free lever: if the sample data shows even a tiny expected-return edge of one name over the other, the optimizer can scale that pair trade up to an enormous size before the leftover, mostly-idiosyncratic risk becomes large enough to matter in the objective. The catch is that the tiny return-edge and the exact 0.97 correlation are both ESTIMATES from a finite sample, not true parameters -- a correlation of 0.97 estimated from two or three years of data has real sampling noise around it, and the optimizer has no way to distinguish "these two assets have a tiny genuine expected-return gap" from "sampling noise in my inputs happens to show a tiny gap this period." Because the apparent risk of the pair trade is small specifically due to how correlated the estimate says they are, any error in that correlation estimate gets massively amplified in position size -- the optimizer is systematically most aggressive exactly in the input directions it understands least precisely.`,
+    answer: `Near-perfectly correlated assets are close to redundant in risk space, so a long-short pair between them looks almost free to the optimizer -- most of each name's variance is shared and cancels, leaving tiny apparent risk. Any small estimated return edge between the two then gets scaled up enormously before that small leftover risk matters in the objective. The problem is that both the tiny return edge and the 0.97 correlation are noisy sample estimates, not true parameters, and the optimizer can't tell a real edge from estimation noise -- it's most aggressive exactly where its inputs are estimated least precisely, concentrating risk in the pair whose correlation the sample is most likely to have gotten slightly wrong.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+
+# two near-duplicate assets (true corr 0.97) plus a diversified rest-of-book
+n_other = 48
+corr_pair = 0.97
+cov_pair = np.array([[1.0, corr_pair], [corr_pair, 1.0]])
+mu_pair = np.array([0.001, 0.0009])  # a hair of expected-return edge, likely just noise
+
+# naive mean-variance tilt within the pair, holding the rest of the book fixed:
+# w proportional to inv(cov) @ mu -- watch what near-singularity does to scale
+w_pair = np.linalg.solve(cov_pair, mu_pair)
+print("pair weights (unconstrained):", w_pair.round(2))
+# a tiny input edge translates into a position many times larger than
+# the edge itself would justify against an ordinary, less-correlated pair
+
+# contrast: same tiny edge, ordinary correlation
+cov_ordinary = np.array([[1.0, 0.2], [0.2, 1.0]])
+w_ordinary = np.linalg.solve(cov_ordinary, mu_pair)
+print("pair weights at correlation 0.2:", w_ordinary.round(2))
+# dramatically smaller -- the near-collinearity, not the return edge, drove the size`,
+    trap: `Fixing this by hard-capping position size per name uniformly across the whole book. That caps the SYMPTOM for this one pair but doesn't address the underlying cause, and the same mechanism will quietly re-emerge the next time two different names happen to be highly correlated in-sample -- the robust fix is shrinking the covariance matrix itself (or capping exposure to near-collinear clusters specifically) so the optimizer's inputs are less overconfident in the first place.`,
+    followUp: `How does adding a turnover penalty or a transaction-cost term to the objective change this specific failure mode, versus adding an explicit position-size constraint? (A cost penalty makes the optimizer pay something proportional to how large the trade is to REACH that position, which discourages chasing a razor-thin estimated edge with a huge trade regardless of apparent risk -- a more general fix than a hard cap, since it scales down any noise-driven position rather than only the ones that happen to breach a fixed limit.)`,
+  },
 ];

@@ -4586,4 +4586,41 @@ print(missing_by_col[missing_by_col > 0])`,
     trap: `Writing a custom recursive flatten() function to walk the nested dict by hand -- json_normalize already does this, is tested against edge cases (lists, mixed depth), and the hand-rolled version tends to break silently the first time a vendor's nesting depth varies row to row.`,
     followUp: `What if one company's blob nests a list of quarterly entries under financials, but another company's blob has only a flat annual dict at that same key? (record_path expects that path to resolve the same way for every record, so a genuinely mixed schema needs splitting into per-schema subsets, normalizing each separately, then concatenating -- not one normalize call over the whole mixed list.)`,
   },
+  {
+    id: "qr-data-20261219-concat-dict-multiindex-ticker",
+    module: "data",
+    title: "pd.concat on a dict of per-symbol DataFrames builds a clean ticker MultiIndex in one call, instead of looping and assigning a ticker column by hand",
+    difficulty: "core",
+    question: `You've read one CSV per symbol into a dict of DataFrames, keyed by ticker, each with a date index and the same columns (open, close, volume). A teammate builds the combined panel with a for loop: for each ticker, assign df["ticker"] = ticker, then pd.concat the list and reset_index. What's a cleaner way to do this, and what does it buy you beyond fewer lines?`,
+    thinking: `Notice that pd.concat already accepts a dict directly, not just a list -- and when you pass a dict, the dict's keys become an extra index level automatically, with the keys= argument's sibling, names=, letting you label that new level ("ticker") instead of leaving it as an anonymous level 0. That gets you the exact same (ticker, date) MultiIndex the hand-rolled loop was building, but without ever materializing a plain ticker column or relying on every per-symbol frame happening to share a column order. The real win isn't brevity, it's correctness under drift: the dict-of-frames form still works cleanly if one symbol's frame is missing a column (it becomes NaN in the aligned result) or has extra columns (they're preserved, aligned by name) -- a manual loop that assigns a ticker column and concatenates has no such built-in column alignment, it just trusts every frame to already match.`,
+    answer: `pd.concat(dict_of_frames, names=["ticker"]) does this in one call: concat already accepts a dict, uses its keys as a new outer index level, and names= labels that level directly, giving the same (ticker, date) MultiIndex a manual loop-and-assign-a-column approach builds by hand. Beyond brevity, concat aligns columns by name across the dict's frames automatically, so a symbol with a missing or extra column doesn't silently misalign -- a hand-rolled loop has no such guarantee unless you add it yourself.`,
+    python: `import pandas as pd
+
+per_symbol = {
+    "AAPL": pd.DataFrame(
+        {"close": [190.1, 191.4]},
+        index=pd.to_datetime(["2026-01-02", "2026-01-05"]),
+    ),
+    "MSFT": pd.DataFrame(
+        {"close": [402.3, 404.0], "volume": [21_000_000, 19_500_000]},
+        index=pd.to_datetime(["2026-01-02", "2026-01-05"]),
+    ),
+}
+
+# keys become the outer index level; names= labels both levels at once
+panel = pd.concat(per_symbol, names=["ticker", "date"])
+print(panel)
+#                        close      volume
+# ticker date
+# AAPL   2026-01-02     190.1         NaN   <- MSFT-only column aligned in as NaN
+#        2026-01-05     191.4         NaN
+# MSFT   2026-01-02     402.3  21000000.0
+#        2026-01-05     404.0  19500000.0
+
+# sorted lexicographically so partial .loc on the outer level works
+panel = panel.sort_index()
+print(panel.loc["AAPL"])`,
+    trap: `Looping over the dict, assigning df["ticker"] = ticker inside the loop, then pd.concat(list_of_frames, ignore_index=True). It works until one symbol's frame has a column the others don't -- concat on a plain list still aligns columns by name, so that part is fine, but ignore_index=True throws away the date index entirely, leaving you to reconstruct a usable (ticker, date) key from scratch after the fact.`,
+    followUp: `The per-symbol frames don't all cover the same date range -- AAPL starts trading data in 2015, a recent IPO only has 2024 onward. Does pd.concat(dict, names=[...]) handle that correctly, and what does the resulting panel look like for the dates the IPO doesn't have? (Yes -- each frame keeps its own date index, so the combined MultiIndex simply has no rows for dates a given ticker didn't contribute; it's a union of each frame's own index, not a cross-product that would need backfilling with NaN rows.)`,
+  },
 ];

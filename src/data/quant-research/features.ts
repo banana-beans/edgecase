@@ -4643,4 +4643,40 @@ print("days dropped by the guard:", (~valid_day).sum())`,
     trap: `Patching the symptom with np.where(std == 0, 0, ...) to zero out the z-score instead of flagging the day as missing -- a 0 reads downstream as "this name is exactly average that day," when the honest statement is "there was no usable cross-sectional spread to score against."`,
     followUp: `How would you pick MIN_NAMES in practice? (Tie it to whatever downstream step consumes the feature -- e.g. if it feeds a decile rank, you need enough names for deciles to be meaningful at all, not just enough to avoid a literal division error.)`,
   },
+  {
+    id: "qr-features-20261219-fixed-absolute-winsorize-threshold-regime",
+    module: "features",
+    title: "Winsorizing a feature at a fixed absolute threshold instead of a percentile breaks the moment the feature's own scale shifts across regimes or universes",
+    difficulty: "warmup",
+    question: `A teammate winsorizes a momentum feature by clipping any value below -5 or above 5 before feeding it into the model, and it's worked fine in backtests on large-cap US equities for years. You extend the same feature to a small-cap universe, and performance degrades -- the clip is firing on a huge fraction of names every single day. What went wrong, and what's the more robust way to winsorize?`,
+    thinking: `Ask what -5 and 5 actually encode: they were tuned, explicitly or by eyeballing a histogram, to the typical SPREAD of this specific feature on large-cap names in some specific period -- they are not a universal property of "momentum," they're a number that happened to sit a few standard deviations out for one universe's typical dispersion. Small caps have structurally higher return volatility, so the same raw feature routinely produces values beyond 5 for completely ordinary names, not just genuine outliers -- the fixed threshold stops doing its job (clipping the rare extreme tail) and starts doing a different, unintended job (clipping a large chunk of the normal distribution). The fix is winsorizing relative to the data's OWN spread each time you compute it -- clip at the 1st/99th cross-sectional percentile of that day's actual values, or some number of MADs from that day's median -- so the clip threshold adapts automatically to whatever universe and regime you're running it in, instead of carrying forward a number tuned for a different one.`,
+    answer: `The -5/5 thresholds were implicitly tuned to large-cap return dispersion, not to momentum in general -- small caps have wider typical dispersion, so the same fixed cutoff clips a large share of ordinary names instead of just the rare extreme tail. Winsorize relative to the data's own spread instead: clip each day at that day's cross-sectional 1st/99th percentile (or a multiple of that day's MAD from the median), so the threshold adapts automatically to whatever universe or volatility regime is currently in play rather than carrying forward a number calibrated to a different one.`,
+    python: `import pandas as pd
+import numpy as np
+
+rng = np.random.default_rng(0)
+dates = pd.date_range("2026-01-01", periods=3, freq="D")
+
+# small-cap panel: much wider typical dispersion than the large-cap feature
+# the -5/5 thresholds were originally tuned on
+panel = pd.DataFrame(
+    rng.normal(loc=0, scale=4, size=(3, 500)),
+    index=dates,
+)
+
+fixed_clip = panel.clip(lower=-5, upper=5)
+pct_clipped_fixed = (panel.abs() > 5).mean(axis=1)
+print("pct of names hit by the fixed +/-5 clip:", pct_clipped_fixed.round(3).tolist())
+# a large fraction every day -- the "outlier" clip is now clipping ordinary names
+
+# adaptive: percentile-based winsorization, recomputed fresh each day
+lower = panel.quantile(0.01, axis=1)
+upper = panel.quantile(0.99, axis=1)
+adaptive_clip = panel.clip(lower=lower, upper=upper, axis=0)
+pct_clipped_adaptive = ((panel.sub(lower, axis=0) < 0) | (panel.sub(upper, axis=0) > 0)).mean(axis=1)
+print("pct of names hit by the 1st/99th pct clip:", pct_clipped_adaptive.round(3).tolist())
+# pinned to ~2% by construction, in any universe or regime`,
+    trap: `Re-tuning the fixed threshold once by eyeballing the new universe's histogram (say, bumping it to -9/9 for small caps) instead of switching to a percentile- or MAD-based rule. A re-tuned fixed number is still fixed -- it drifts out of calibration again the next time volatility regime-shifts or the universe composition changes, which a percentile-based clip handles automatically without anyone noticing or re-tuning anything.`,
+    followUp: `Percentile winsorizing at 1%/99% always clips exactly 2% of names by construction, even on a day where nothing unusual happened. Is that a problem, and how does MAD-based winsorizing differ on that point? (It's a mild one -- percentile clipping always "finds" an outlier tail even when the day's distribution is genuinely well-behaved, slightly distorting an otherwise clean day; a MAD-based threshold, clipping anything beyond k times the median absolute deviation, can clip zero names on a quiet day and many on a turbulent one, which better matches what "outlier" should mean.)`,
+  },
 ];

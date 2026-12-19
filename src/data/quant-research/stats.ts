@@ -4716,4 +4716,44 @@ print(round(observed_best_sharpe, 2), round(p_value, 3))`,
     trap: `Plugging 500 straight into the deflated Sharpe formula as "number of independent trials" without checking how correlated those trials' return streams actually are -- near-duplicate variants should count as far fewer effective independent tests than the raw count suggests, so the analytic correction can be badly miscalibrated relative to what resampling the real data would show.`,
     followUp: `What does Hansen's SPA (Superior Predictive Ability) test improve on top of the Reality Check? (It down-weights or drops variants that couldn't plausibly have beaten the benchmark in the first place, rather than letting every one of the 500 -- including obviously bad ones -- dilute the test's power the way the original Reality Check does.)`,
   },
+  {
+    id: "qr-stats-20261219-cluster-standard-errors-panel-regression",
+    module: "stats",
+    title: "A cross-sectional regression of stock-date observations needs standard errors clustered by date, by entity, or both -- a plain OLS standard error assumes independence that panel data never actually has",
+    difficulty: "core",
+    question: `You pool five years of monthly stock-date observations -- roughly 500 stocks times 60 months, about 30,000 rows -- and run one big OLS regression of forward return on a value signal, computed all at once rather than month by month. The plain OLS standard error on the value coefficient looks tiny and highly significant. Your interviewer asks why that number is almost certainly wrong, and what you should report instead.`,
+    thinking: `Plain OLS standard errors assume every one of the 30,000 residuals is an independent draw -- ask whether that's remotely true here. Within a single month, hundreds of stocks share that month's macro shock, so their residuals move together; that's cross-sectional correlation, and it means the effective number of independent observations per month is much closer to 1 than to 500, not because the regression breaks, but because the i.i.d. assumption behind the standard-error FORMULA breaks while the point estimate itself stays fine. Separately, within a single stock's own 60-month history, this month's residual is correlated with last month's -- momentum, slow-moving characteristics, persistent mispricing -- so there's a second, different source of non-independence along the time dimension for a given entity. Treating all 30,000 rows as independent inflates the denominator's implied sample size and manufactures a standard error far smaller, and a t-stat far larger, than the data's true information content supports. The fix is clustering standard errors by whichever dimension(s) the correlation actually lives in: cluster by date alone if you believe cross-sectional correlation dominates and residuals across different stocks in different months are independent, cluster by entity alone if persistence within a stock over time dominates and different stocks are independent of each other, or two-way cluster by both date and entity (Thompson's / Cameron-Gelbach-Miller two-way clustering) when both forms of correlation are present, which is the realistic case for most return-prediction panels.`,
+    answer: `Plain OLS standard errors assume all 30,000 stock-month residuals are independent draws, but they aren't along either dimension -- stocks within the same month share macro shocks (cross-sectional correlation), and a given stock's residuals persist across its own months (time-series correlation). Treating the row count as the effective sample size manufactures a standard error far smaller than the data's real information content supports. Cluster the standard errors instead: by date if cross-sectional correlation dominates, by entity if within-stock persistence dominates, or two-way by both when both are present, which is the usual case for a pooled stock-month return regression.`,
+    python: `import numpy as np
+import pandas as pd
+import statsmodels.formula.api as smf
+
+rng = np.random.default_rng(0)
+n_stocks, n_months = 500, 60
+dates = np.repeat(np.arange(n_months), n_stocks)
+stocks = np.tile(np.arange(n_stocks), n_months)
+
+# build in BOTH correlation sources: a shared monthly shock, and a
+# persistent stock-level effect -- exactly what a real panel has
+month_shock = rng.normal(0, 1, n_months)[dates]
+stock_effect = rng.normal(0, 1, n_stocks)[stocks]
+value_signal = rng.normal(0, 1, n_stocks * n_months)
+noise = rng.normal(0, 1, n_stocks * n_months)
+
+fwd_return = 0.01 * value_signal + 0.5 * month_shock + 0.5 * stock_effect + noise
+df = pd.DataFrame({"date": dates, "stock": stocks, "value": value_signal, "ret": fwd_return})
+
+model = smf.ols("ret ~ value", data=df).fit()
+cluster_date = smf.ols("ret ~ value", data=df).fit(cov_type="cluster", cov_kwds={"groups": df["date"]})
+cluster_twoway = smf.ols("ret ~ value", data=df).fit(
+    cov_type="cluster", cov_kwds={"groups": df[["date", "stock"]]}
+)
+
+print("plain OLS se:      ", round(model.bse["value"], 5))
+print("clustered by date: ", round(cluster_date.bse["value"], 5))
+print("two-way clustered: ", round(cluster_twoway.bse["value"], 5))
+# both clustered versions come back noticeably wider than plain OLS`,
+    trap: `Clustering by date alone and calling it solved, without checking whether a persistent stock-level effect is also present. If both correlation sources exist but you only cluster away the one you thought to check for, the remaining uncorrected dimension still inflates the t-stat, just by less than the fully-uncorrected version did -- it can look like a careful fix while still materially overstating significance.`,
+    followUp: `Your panel is unbalanced -- some stocks have 60 months of history, recent listings have only 6. Does cluster-robust standard errors handle that gracefully, or does it introduce a new problem? (The clustering math itself handles unequal group sizes fine, but a cluster with very few observations contributes little useful information to its own variance estimate, and with FEW total clusters along the sparser dimension -- say, only a handful of distinct months -- cluster-robust standard errors become unreliable regardless of row count; the number of CLUSTERS matters more than the number of rows.)`,
+  },
 ];

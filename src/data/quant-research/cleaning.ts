@@ -4551,4 +4551,37 @@ print(rows[["vendor", "price", "corrected_price_pence"]])`,
     trap: `Trusting the vendor's own currency_label field as ground truth -- GBX-vs-GBP mislabeling is exactly the kind of error that field most often carries, so using it to decide whether conversion is needed just propagates the same mistake into notional and P&L calculations undetected.`,
     followUp: `Are there other exchanges with the same pattern? (Yes -- South Africa quotes many equities in cents (ZAc) against the rand (ZAR) the same way, and a handful of other markets have analogous major-unit-vs-minor-unit quoting conventions; the fix is the same, establish and assert a canonical convention per instrument rather than trusting any one feed's label.)`,
   },
+  {
+    id: "qr-cleaning-20261219-silent-closing-print-source-switch",
+    module: "cleaning",
+    title: "A vendor silently switches its 'close' field from the official closing-auction print to the last regular-hours trade print partway through history, with no column rename and no announcement",
+    difficulty: "hard",
+    question: `You're reconciling five years of a vendor's daily close prices against your own exchange-sourced closing-auction prints. They match almost exactly for the first three years, then start showing small but consistent differences -- a few basis points on a typical day, but occasionally 30-50 basis points on days you separately know had a large closing-auction imbalance. Nothing in the vendor's schema changed: same column name, same data type, no corporate action involved. What's the likely explanation, and how would you confirm it?`,
+    thinking: `Notice what kind of day makes the gap blow up: big closing-auction imbalances, not earnings days, not halts, not splits. That's the tell, because the closing auction exists specifically to net out large imbalanced order flow into one official print, and that print can differ meaningfully from wherever the stock's last regular-hours continuous trade happened to cross right before the auction -- most days those two numbers are nearly identical because imbalances are small, which is exactly why the discrepancy would hide for years in typical reconciliation tolerances. The most likely cause is an upstream data-source migration on the vendor's side -- a new exchange feed handler, a vendor switching primary data suppliers, or a internal pipeline rewrite -- that silently repoints the same "close" column from the official auction print to the last-trade-before-close print, without the vendor treating it as a breaking change because the column name and dtype never moved. Confirm it by finding the exact changeover date (binary-search the history for where the gap pattern starts appearing) and checking whether it lines up with any disclosed vendor platform migration; cross-check a handful of known-large-imbalance days against the exchange's own published auction volume and official closing price for direct confirmation.`,
+    answer: `The likely cause is a silent upstream switch in what the vendor's unchanged "close" column actually sources -- from the official closing-auction print to the last regular-hours trade print, probably from a feed-handler or data-supplier migration that never showed up as a schema change. The tell is that the gap is negligible on ordinary days but spikes specifically on days with large closing-auction imbalances, because that's exactly when the auction print and the last pre-auction trade diverge. Confirm it by locating the changeover date in the history and cross-checking a few known-large-imbalance days against the exchange's own official closing print.`,
+    python: `import pandas as pd
+import numpy as np
+
+# toy reconciliation: vendor close vs our own exchange-sourced auction print
+df = pd.DataFrame({
+    "date": pd.date_range("2024-01-01", periods=6, freq="YE") ,
+    "vendor_close": [100.02, 100.01, 99.98, 101.40, 100.95, 102.10],
+    "exchange_auction_close": [100.00, 100.00, 100.00, 100.00, 100.50, 101.60],
+    "auction_imbalance_pct": [0.4, 0.3, 0.5, 9.8, 7.2, 6.5],  # pct of ADV
+})
+df["gap_bps"] = (df["vendor_close"] / df["exchange_auction_close"] - 1) * 1e4
+
+print(df[["date", "gap_bps", "auction_imbalance_pct"]])
+# gap stays within a couple bps while imbalance is small, then widens sharply
+# once imbalance crosses into the high single digits -- consistent with the
+# vendor field quietly tracking last-trade instead of the auction print from
+# that point onward
+
+# a real check: correlate |gap_bps| against imbalance size across many days,
+# separately for an early window and a late window of the history
+corr_check = df["gap_bps"].abs().corr(df["auction_imbalance_pct"])
+print(f"correlation between |gap| and imbalance size: {corr_check:.2f}")`,
+    trap: `Treating the small average gap as "vendor rounding noise" and widening the reconciliation tolerance to make the alerts go away, instead of asking why the gap's SIZE correlates with a specific market-structure variable (imbalance) rather than being randomly distributed. A tolerance band tuned to hide a systematic source-switch doesn't fix anything -- it just stops you from noticing it, right as the bias is largest on exactly the days a closing-auction-sensitive strategy cares about most.`,
+    followUp: `Your backtest's fills are modeled off this same "close" field, assuming it's the official auction print you could actually trade at via a market-on-close order. What does the undetected switch do to a strategy that trades MOC orders around earnings-adjacent imbalance days specifically? (It quietly degrades fill realism precisely on the days the strategy cares most about -- the backtest ends up pricing MOC fills off a number that was never actually achievable through an MOC order for the affected period, overstating or understating edge exactly where the strategy's thesis concentrates.)`,
+  },
 ];

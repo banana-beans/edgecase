@@ -4672,4 +4672,34 @@ print(first_print)  # 180000 -- NOT the later-revised 212000 or 205000`,
     trap: `Reasoning that "the data only updates once a month, so there's no point-in-time issue" -- the bug has nothing to do with update frequency; it's that the value for a given reference period gets overwritten in place after the fact, so a low-frequency series can carry exactly the same look-ahead risk as a high-frequency one.`,
     followUp: `Does the same issue apply to seasonal adjustment? (Yes, and it compounds -- the seasonal-adjustment factors themselves get revised periodically, so even an "as first reported" non-seasonally-adjusted figure, re-adjusted later with updated factors, can differ from what was actually published as the seasonally-adjusted number on release day.)`,
   },
+  {
+    id: "qr-pit-20261219-month-end-constituent-file-mid-month-delisting",
+    module: "pit",
+    title: "A mid-month bankruptcy delisting doesn't drop out of your universe until the NEXT end-of-month constituent snapshot, so your PIT history keeps trading a dead name for up to three weeks",
+    difficulty: "hard",
+    question: `Your universe membership comes from a vendor file snapshotted once a month, at month-end, listing every ticker that's a member as of that date. You build each trading day's universe by taking the most recent month-end snapshot and holding it constant until the next one arrives. A company in your universe files for bankruptcy and is delisted on the 8th of the month. What does your point-in-time universe do between the 8th and the next month-end snapshot, and why is this a real bug rather than just a data-coverage gap?`,
+    thinking: `Pin down exactly what the month-end file actually asserts: it's a photograph of membership taken once, valid at that one instant, and holding it constant for the following three or four weeks is an implicit, unstated assumption that membership doesn't change intra-month -- which is usually a reasonable approximation and occasionally badly wrong, exactly on the events that matter most for backtest realism. Between the 8th and month-end, your universe still contains a name that no longer trades at all, so any feature computation, cross-sectional rank, or portfolio weight generation for those three weeks is operating on stale membership, not a timing lag on an existing name's price (which merge_asof-style PIT discipline handles) but a wrong SET of names entirely. Depending on how your backtest handles a halted or delisted ticker downstream, this either silently carries a frozen last price forward (a return of exactly zero for weeks, understating realized volatility and corrupting any cross-sectional stat that includes it) or throws a KeyError your pipeline happens to catch and skip, which looks like clean handling but is really membership staying wrong for the same stretch. The fix is sourcing membership changes at the EVENT level, not the snapshot level, for anything that can occur between snapshots: delistings, bankruptcies, and large M&A closes should hit the universe on their actual effective date, with the month-end file used only to true-up anything the event feed missed.`,
+    answer: `Holding a month-end constituent snapshot constant for the following weeks implicitly assumes membership never changes intra-month, which fails exactly on delistings, bankruptcies, and M&A closes -- the highest-impact events. Between the delisting date and the next snapshot, the dead name stays in your point-in-time universe, either freezing its last price forward (understating realized volatility and corrupting cross-sectional stats that include it) or erroring out in a way that's easy to mistake for clean handling. The fix is sourcing delistings and similar events at their own effective date from an event feed, using the month-end snapshot only to reconcile against for anything the event feed might have missed, instead of treating the snapshot's cadence as the universe's own update frequency.`,
+    python: `import pandas as pd
+
+month_end_snapshot = pd.Timestamp("2026-05-31")
+next_snapshot = pd.Timestamp("2026-06-30")
+delisting_effective_date = pd.Timestamp("2026-06-08")  # bankruptcy, mid-month
+
+trading_days = pd.bdate_range(month_end_snapshot, next_snapshot)
+
+# naive: hold the month-end member list constant until the next snapshot --
+# "DEADCO" stays "in the universe" for the full three weeks after delisting
+members_naive = pd.Series("in_universe", index=trading_days)
+
+# event-aware: drop the name on its own effective date, independent of
+# when the next scheduled snapshot happens to land
+members_event_aware = members_naive.copy()
+members_event_aware.loc[trading_days >= delisting_effective_date] = "delisted"
+
+print(members_event_aware.loc[delisting_effective_date - pd.Timedelta(days=2):].head(4))
+# flips to "delisted" on 06-08 itself, not on the 06-30 snapshot date`,
+    trap: `Checking "does our universe data have a row for every trading day" and calling that sufficient point-in-time coverage. The file can be perfectly complete, one row per day, with zero missing dates, while still being wrong every single day between the event and the next snapshot -- completeness of the calendar says nothing about correctness of the membership on each of those dates.`,
+    followUp: `Your event feed for delistings has its own reporting lag -- it sometimes posts the bankruptcy filing two or three days after the actual effective date. Does fixing the snapshot problem with an event feed fully solve the PIT issue, or just shrink it? (Just shrinks it -- you've traded a multi-week staleness window for a multi-day one bounded by the event feed's own latency, which is a real improvement but still needs its own as-of discipline: use the feed's OWN availability timestamp for when you could have known, not the effective date the filing describes.)`,
+  },
 ];

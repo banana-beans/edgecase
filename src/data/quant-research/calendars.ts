@@ -4326,4 +4326,38 @@ print(month_end_dates.tolist())
     trap: `Computing pd.offsets.MonthEnd().rollforward(date) against a trading-calendar index and using that result directly -- it gives the calendar month-end, which can be a weekend or holiday, so it needs its own separate "roll back to nearest business day" step that's easy to skip.`,
     followUp: `How would you adapt this for a semi-monthly rebalance near the 15th instead of month-end? (Build a similar grouping key that buckets each date into "first half" or "second half" of its month -- e.g. compare day-of-month to 15 -- then take max per bucket the same way, still selecting only from dates already in the trading calendar.)`,
   },
+  {
+    id: "qr-calendars-20261219-dst-fallback-ambiguous-tick-localize",
+    module: "calendars",
+    title: "Localizing a column of intraday tick timestamps across a fall-back DST transition hits an ambiguous hour that repeats, and ambiguous='infer' isn't always safe to reach for",
+    difficulty: "core",
+    question: `You have a day of US equity tick data stored as naive wall-clock strings, one row per trade, and you need to localize the timestamp column to America/New_York so you can later convert everything to UTC. The file happens to span the first Sunday in November, when clocks fall back and 1:00-1:59am local time occurs twice. tz_localize raises AmbiguousTimeError on that column. What's going on, and how do you fix it correctly?`,
+    thinking: `Work out why the error exists before reaching for a flag to silence it. During fall-back, the wall clock reads 1:00, 1:01, ... 1:59, then rolls back to 1:00 and counts up through 1:59 again -- so every naive timestamp in that hour is genuinely ambiguous, it could mean either of two distinct real instants an hour apart, and pandas correctly refuses to guess. ambiguous='infer' resolves this by assuming the data is sorted and using the ORDER of repeated timestamps to infer which occurrence is first (pre-fall-back, still daylight time) versus second (post-fall-back, standard time) -- the first time a given naive stamp appears maps to the earlier UTC offset, the second to the later one. That only works if your rows are actually monotonically increasing in true chronological order already; tick data sitting in an unsorted file, or merged from multiple feeds, breaks infer's core assumption and can silently mislabel which block of trades gets which offset. The robust fix is sorting by a trustworthy monotonic key (an exchange sequence number, or a UTC receipt timestamp from the feed itself) before localizing, or better, never storing wall-clock-naive intraday data in the first place -- capture and store UTC at ingestion and only render to local wall-clock for display.`,
+    answer: `The 1am hour on fall-back day is genuinely ambiguous -- every naive timestamp in it could mean either of two real instants an hour apart -- so tz_localize correctly refuses to guess without help. ambiguous='infer' resolves it by assuming the rows are already sorted in true chronological order and using which occurrence of a repeated timestamp comes first versus second to assign the earlier or later UTC offset; that assumption breaks on unsorted or multi-feed-merged tick data and can silently swap which trades get which offset. The robust fix is sorting by a genuine monotonic key (sequence number or UTC receipt time) before localizing -- or, better, capturing and storing UTC at ingestion so naive local timestamps never have to be reconstructed after the fact.`,
+    python: `import pandas as pd
+
+# naive wall-clock strings spanning fall-back: 1:00-1:59am occurs twice
+raw = pd.Series([
+    "2026-11-01 00:59:00",
+    "2026-11-01 01:30:00",  # first pass through 1:30am -- still EDT (UTC-4)
+    "2026-11-01 01:30:00",  # second pass through 1:30am -- now EST (UTC-5)
+    "2026-11-01 02:05:00",
+])
+naive = pd.to_datetime(raw)
+
+try:
+    naive.dt.tz_localize("America/New_York")
+except Exception as e:
+    print(type(e).__name__)  # AmbiguousTimeError
+
+# safe only because these rows are already in true chronological order --
+# infer uses occurrence order of the repeated 01:30 to split EDT vs EST
+localized = naive.dt.tz_localize(
+    "America/New_York", ambiguous="infer", nonexistent="shift_forward"
+)
+print(localized.dt.tz_convert("UTC"))
+# the two 01:30 rows convert to UTC times one hour apart, correctly`,
+    trap: `Reaching for ambiguous="infer" as a default fix without checking that the underlying rows are sorted in genuine chronological order first. On a feed that arrives slightly out of order, or a file concatenated from two sources, infer can flip which half of the repeated hour is "first," silently mislabeling an hour's worth of trades with the wrong UTC offset -- a bug that looks identical to correct output until someone computes a cross-venue time difference and it's off by exactly one hour.`,
+    followUp: `The same file also needs to handle the spring-forward transition, where 2:00-2:59am never occurs at all that day. What does nonexistent="shift_forward" actually do with a naive timestamp that falls in that nonexistent hour, and when would you want shift_backward or a raw timedelta shift instead? (shift_forward moves the nonexistent local time ahead to the first valid instant after the gap, which matches what a real clock physically did; shift_backward instead rolls it back before the gap, which is rarely what you want for data ingestion, since it reassigns real trades to the wrong side of the jump.)`,
+  },
 ];

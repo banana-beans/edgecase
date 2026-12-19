@@ -4503,4 +4503,35 @@ print("TWR:", round(twr, 4), "  MWR (IRR):", round(mwr, 4))`,
     trap: `Reporting a single fund-level blended return number to an individual investor as if it were their own personal return -- when their own capital's flow timing differs from the fund's composite flow timing, the two figures are genuinely different numbers, and handing over the wrong one misrepresents what that investor actually experienced.`,
     followUp: `What does strict GIPS compliance require about WHEN the portfolio gets valued for TWR purposes? (Valuing the portfolio at every external cash flow date, not just at month-end -- approximated in practice by valuing at least daily, since a large flow landing mid-month and only being split at month-end reintroduces exactly the same distortion TWR is meant to remove.)`,
   },
+  {
+    id: "qr-analytics-20261219-information-ratio-vs-sharpe-different-denominator",
+    module: "analytics",
+    title: "Information ratio and Sharpe ratio can tell very different stories about the same strategy, because they divide by different kinds of risk",
+    difficulty: "warmup",
+    question: `A long-only strategy benchmarked against the S&P 500 reports a Sharpe ratio of 1.2 and an information ratio of 0.3. A teammate asks why the second number is so much lower than the first, and whether that means the strategy is actually bad. How do you explain the gap?`,
+    thinking: `Write down what each ratio's denominator actually measures, because the numbers aren't two estimates of the same thing. Sharpe divides the strategy's TOTAL excess return (over the risk-free rate) by its TOTAL volatility -- every source of return variation counts against it, including whatever the strategy earns just from being correlated with the overall market going up most of the time. Information ratio divides ACTIVE return (strategy minus benchmark, not minus risk-free) by TRACKING ERROR -- the volatility of just the difference between the strategy and its benchmark. A long-only strategy that's mostly just long the market, with a modest tilt on top, has most of its total volatility explained by market exposure it shares with the benchmark; that shared component inflates the Sharpe's numerator and contributes to its denominator in a way that roughly cancels, while contributing almost nothing to tracking error, since the benchmark has that same market exposure too. So a respectable Sharpe driven mostly by beta, with a small, noisy active tilt on top, naturally produces a much smaller information ratio -- the IR is specifically answering "how good is your SKILL versus the benchmark," stripped of market exposure both share, while Sharpe answers "how good is the whole package, market exposure included."`,
+    answer: `They're not measuring the same risk. Sharpe divides total excess return by total volatility, so a long-only strategy's shared market exposure with its benchmark inflates the Sharpe numerator while contributing to, but roughly cancelling in, the denominator. Information ratio instead divides active return (strategy minus benchmark) by tracking error -- the volatility of just the difference -- which strips out exactly that shared market component. A decent Sharpe driven mostly by beta with a modest, noisy active tilt on top naturally produces a much lower IR, because the IR is specifically grading the skill layered on top of the market exposure, not the market exposure itself. 0.3 isn't necessarily bad for a long-only tilt strategy -- it needs its own context (a 0.5+ IR is usually considered strong), not a direct comparison to the Sharpe number.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+n = 1000
+market_ret = rng.normal(0.0004, 0.01, n)       # shared market factor
+active_tilt = rng.normal(0.00005, 0.004, n)     # the strategy's actual skill, noisy
+rf = 0.00005
+
+strategy_ret = market_ret + active_tilt          # mostly beta, modest tilt on top
+benchmark_ret = market_ret                       # benchmark has the same market exposure
+
+sharpe = (strategy_ret.mean() - rf) / strategy_ret.std() * np.sqrt(252)
+
+active_ret = strategy_ret - benchmark_ret        # tracking error series
+info_ratio = active_ret.mean() / active_ret.std() * np.sqrt(252)
+
+print("Sharpe:            ", round(sharpe, 2))
+print("Information ratio: ", round(info_ratio, 2))
+# Sharpe picks up the shared market exposure; IR isolates just the tilt`,
+    trap: `Treating IR as "a worse version of Sharpe" and concluding the strategy underperforms because 0.3 is a smaller number than 1.2. They're on different scales measuring different things -- a 0.3 information ratio needs to be judged against typical active-management IRs (where anything above roughly 0.5 is considered strong and consistently above 1.0 is rare), not against the Sharpe ratio computed on the same strategy.`,
+    followUp: `What happens to the information ratio, holding the strategy's actual positions fixed, if you swap the benchmark for one the strategy happens to be less correlated with? (Tracking error goes up because the strategy and the new benchmark diverge more, so the IR's denominator grows and the ratio falls -- the IR is a statement about skill relative to a SPECIFIC benchmark choice, and picking a different, less-appropriate benchmark can make an identical set of positions look like it has much less skill.)`,
+  },
 ];

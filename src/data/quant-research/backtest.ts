@@ -4487,4 +4487,39 @@ print("shares still unfilled after available bars:", round(remaining))`,
     trap: `Treating this purely as a one-time correctness fix rather than a capacity question -- a backtest with no participation cap doesn't just mis-price one trade, it silently inflates the AUM at which the whole strategy appears to work, because unlimited execution at any size was baked into every fill from the start.`,
     followUp: `How does the participation cap change the strategy's capacity curve? (Lower the cap and the same signal needs more bars -- more calendar time -- to execute the same target size, which slows entries and exits and typically erodes the measured Sharpe as AUM scales up; plotting Sharpe against assumed AUM under a fixed cap is exactly how you'd estimate a strategy's real capacity.)`,
   },
+  {
+    id: "qr-backtest-20261219-limit-order-queue-priority-fill-assumption",
+    module: "backtest",
+    title: "Filling a resting limit order whenever the bar's range crosses its price ignores queue priority -- on a thin book your order can sit behind others at the same price and never actually fill",
+    difficulty: "core",
+    question: `Your backtest models a passive limit order as filled any time the bar's low-to-high range touches or crosses the limit price -- if you're bidding 100.00 and the bar's low prints 99.98, you assume a fill. Live trading the same strategy on a thin, less liquid name fills noticeably less often than the backtest predicts, even accounting for latency. What's the backtest missing, and how would you model it more realistically?`,
+    thinking: `Ask what actually has to happen for a resting limit order to fill: the price has to trade AT your level, and, separately, your order has to be far enough forward in the exchange's priority queue at that price for enough volume to trade through everyone ahead of it before the price moves away again. The low-touches-your-price check only verifies the first condition -- it's a statement about where the PRICE went, not about whether YOUR specific order, sitting at some position in a queue of possibly many others at that same price level, actually got matched before the level emptied out or the market moved on. On a deep, liquid name this gap barely matters because enough volume typically trades through any given price level to clear the whole queue; on a thin name, a price can touch your level and immediately bounce away after only a small amount of volume trades there -- enough to fill whoever was at the front of the queue, not enough to reach you if you joined after they did. A more realistic model tracks, at minimum, how much volume traded at your exact price level after your order joined the queue, and only fills you once cumulative traded volume at that level exceeds your assumed queue position -- crude proxies like "assume you're always last in queue" or "require 2-3x your order size to trade at that level before filling" are common ways to approximate this without modeling the full order book.`,
+    answer: `Touching your limit price is necessary but not sufficient -- your order also needs to survive the exchange's price-level queue, and "low touched my price" says nothing about whether enough volume traded through everyone ahead of you before the level moved on. On deep names this rarely matters because enough volume typically clears the whole queue; on thin names, a touch can reverse after only a small amount trades there, filling whoever was at the front and nobody behind them. Model it more realistically by requiring some multiple of your order size to trade at your exact price level (a crude queue-position proxy) before marking a fill, instead of fills triggering off the bar's raw price range alone.`,
+    python: `import pandas as pd
+
+bars = pd.DataFrame({
+    "low": [100.05, 99.98, 99.97, 100.10],
+    "volume_at_level_99_98": [0, 400, 150, 0],  # volume that traded AT your limit price
+})
+my_order_size = 500
+LIMIT_PRICE = 99.98
+
+# naive: fill the moment the bar's low touches or crosses the limit
+naive_fill = bars["low"] <= LIMIT_PRICE
+print("naive fill flags:", naive_fill.tolist())
+# fires on bars 1 and 2 -- ignores whether enough volume actually traded
+# at that price level to reach your spot in the queue
+
+# queue-aware: require cumulative volume at the price level, after the
+# price first touches it, to clear some multiple of your own order size
+# (a crude proxy for "enough volume traded to work through the queue
+# ahead of you") before marking a fill
+QUEUE_MULTIPLE = 1.5
+cum_volume_at_level = bars["volume_at_level_99_98"].cumsum()
+queue_aware_fill = naive_fill & (cum_volume_at_level >= QUEUE_MULTIPLE * my_order_size)
+print("queue-aware fill flags:", queue_aware_fill.tolist())
+# only fires once enough volume has actually traded through that price level`,
+    trap: `Fixing this only by adding a fixed slippage haircut to the fill price while still filling 100% of flagged touches. That addresses price realism but not FILL-PROBABILITY realism -- a thin name where your limit order often simply never fills at all needs a model that sometimes produces no fill, not just a worse price on every fill it does produce.`,
+    followUp: `How would you calibrate the queue multiple instead of guessing a number like 1.5? (Backtest the same strategy's historical LIVE order logs against the actual venue's trade-and-quote data, measuring how much volume typically traded at a price level between when your real orders joined the queue and when they actually filled or got cancelled -- that empirical ratio, not a guess, should set the multiple, and it will differ by venue and by how aggressively you tend to queue-jump with order type or placement timing.)`,
+  },
 ];
