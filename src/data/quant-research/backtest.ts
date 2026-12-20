@@ -4522,4 +4522,37 @@ print("queue-aware fill flags:", queue_aware_fill.tolist())
     trap: `Fixing this only by adding a fixed slippage haircut to the fill price while still filling 100% of flagged touches. That addresses price realism but not FILL-PROBABILITY realism -- a thin name where your limit order often simply never fills at all needs a model that sometimes produces no fill, not just a worse price on every fill it does produce.`,
     followUp: `How would you calibrate the queue multiple instead of guessing a number like 1.5? (Backtest the same strategy's historical LIVE order logs against the actual venue's trade-and-quote data, measuring how much volume typically traded at a price level between when your real orders joined the queue and when they actually filled or got cancelled -- that empirical ratio, not a guess, should set the multiple, and it will differ by venue and by how aggressively you tend to queue-jump with order type or placement timing.)`,
   },
+  {
+    id: "qr-backtest-20261220-overlapping-holding-period-tranche-pnl",
+    module: "backtest",
+    title: "A signal rebalanced daily but held for 5 days means 5 overlapping tranches are open at once -- a backtest that sizes each day's position from only yesterday's signal, ignoring the 4 other still-open tranches, is silently testing a different, shorter-holding-period strategy",
+    difficulty: "core",
+    question: `Your signal is recomputed every day and each position, once opened, is meant to be held for 5 trading days before being rolled off. A teammate's backtest computes daily P&L as yesterday's signal times today's return -- the standard one-day-lag pattern. What's wrong with that for THIS strategy specifically, and what should the position sizing actually look like?`,
+    thinking: `Picture what's actually open on any given day under a 5-day holding rule: today's position isn't just whatever yesterday's signal said, it's the combined, still-live remainder of the last 5 days' worth of entries, each on its own independent countdown to being rolled off. Using only yesterday's signal silently assumes a 1-day holding period, a completely different strategy from the one being tested -- it LOOKS like a reasonable backtest pattern because "lag the signal by one day" is the right instinct for a 1-day-holding strategy, but it's not a minor approximation here, it's testing the wrong thing. The position on any day under N-day holding is built from a rolling window of the last N days' lagged signals (e.g. their average, if each tranche carries equal weight over its life), not just the most recent one.`,
+    answer: `Lagging only yesterday's signal implicitly tests a 1-day holding period, not the actual 5-day strategy -- it ignores that 4 other tranches from the previous 4 days are also still open and contributing to today's P&L. The correct position on any day is built from a rolling window of the last 5 days' lagged signals (e.g. their average, if each tranche carries equal weight over its life), not just the most recent one. Getting this wrong doesn't introduce a small timing error, it silently backtests a different, shorter-holding-period strategy than the one being evaluated.`,
+    python: `import pandas as pd
+import numpy as np
+
+rng = np.random.default_rng(6)
+n_days = 10
+prices = pd.Series(100 + np.cumsum(rng.normal(0, 1, n_days)))
+signal = pd.Series(rng.normal(0, 1, n_days))  # recomputed every day
+holding_period = 5  # each day's tranche is meant to be held for 5 days
+
+daily_ret = prices.pct_change()
+
+# WRONG: only yesterday's signal, as if positions were re-established
+# fresh every day -- ignores the 4 other tranches still open
+naive_pnl = (signal.shift(1) * daily_ret).fillna(0)
+
+# RIGHT: today's position is the still-open remainder of the last
+# holding_period tranches, not just the newest one
+position = signal.shift(1).rolling(holding_period, min_periods=1).mean()
+correct_pnl = (position * daily_ret).fillna(0)
+
+print("naive cumulative pnl:  ", round(naive_pnl.sum(), 4))    # 0.0588
+print("correct cumulative pnl:", round(correct_pnl.sum(), 4))  # 0.016`,
+    trap: `Assuming the one-day-lag pattern is a universal, strategy-agnostic fix for lookahead bias. It's correct only for a strategy that genuinely re-establishes its full position fresh every day; for anything with a multi-day holding period, it's testing an unintended 1-day variant of the strategy, not a lookahead-safe version of the intended one.`,
+    followUp: `Does this overlapping-tranche structure change how you compute the strategy's Sharpe ratio, beyond just the P&L? (Yes -- overlapping tranches induce serial correlation in daily P&L even when the underlying signal is close to i.i.d. day to day, since consecutive days share most of their open tranches; a naive annualized Sharpe that doesn't account for this autocorrelation, e.g. via a Newey-West-adjusted standard error on the mean return, will overstate statistical significance.)`,
+  },
 ];

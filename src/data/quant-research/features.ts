@@ -4679,4 +4679,43 @@ print("pct of names hit by the 1st/99th pct clip:", pct_clipped_adaptive.round(3
     trap: `Re-tuning the fixed threshold once by eyeballing the new universe's histogram (say, bumping it to -9/9 for small caps) instead of switching to a percentile- or MAD-based rule. A re-tuned fixed number is still fixed -- it drifts out of calibration again the next time volatility regime-shifts or the universe composition changes, which a percentile-based clip handles automatically without anyone noticing or re-tuning anything.`,
     followUp: `Percentile winsorizing at 1%/99% always clips exactly 2% of names by construction, even on a day where nothing unusual happened. Is that a problem, and how does MAD-based winsorizing differ on that point? (It's a mild one -- percentile clipping always "finds" an outlier tail even when the day's distribution is genuinely well-behaved, slightly distorting an otherwise clean day; a MAD-based threshold, clipping anything beyond k times the median absolute deviation, can clip zero names on a quiet day and many on a turbulent one, which better matches what "outlier" should mean.)`,
   },
+  {
+    id: "qr-features-20261220-sequential-demean-vs-joint-regression-two-way-neutralization",
+    module: "features",
+    title: "Demeaning a signal by sector, then separately by cap-bucket on what's left, is NOT the same as jointly regressing out both at once when sector and cap-bucket are correlated with each other -- sequential neutralization can leave real exposure on the table",
+    difficulty: "hard",
+    question: `You want to neutralize a raw signal against both sector and market-cap bucket before using it, so a tech tilt or a large-cap tilt doesn't masquerade as alpha. A teammate's code does this in two steps: groupby("sector").transform to demean within sector, then groupby("cap_bucket") on the RESULT to demean again within cap bucket. Is that equivalent to regressing the signal on sector and cap-bucket dummies jointly and taking the residual? Why or why not?`,
+    thinking: `Ask yourself what makes demeaning-by-group exactly equal to regression-residualizing against a dummy variable: that group membership is the only thing being controlled for, with no overlap in what each step removes. The moment you control for a second categorical dimension by demeaning sequentially, you're implicitly assuming the two groupings are orthogonal -- that cap-bucket composition is identical across every sector. In a real universe tech skews disproportionately large-cap and energy skews smaller, so the two dimensions correlate with each other. Sequential demeaning removes the sector mean first, but what's left still carries a correlated cap-bucket signature baked in from that first step, and demeaning a second time within cap-bucket partially fights its own prior step rather than cleanly separating two independent effects. Joint regression solves for both sets of dummy coefficients simultaneously, which correctly attributes an imbalanced, correlated design whether or not it happens to be balanced.`,
+    answer: `No, they diverge whenever the two groupings are correlated -- which sector and cap-bucket usually are, since large sectors skew large-cap. Sequential groupby-demean implicitly assumes each dimension is orthogonal to the other; when that's false, demeaning by sector first bakes a cap-bucket-correlated pattern into the residual, and demeaning that by cap-bucket second doesn't cleanly undo it. Regressing on both sets of dummies jointly solves for both effects simultaneously and gets the right attribution regardless of how imbalanced or correlated the design is -- sequential demeaning is only a safe shortcut once you've checked the groupings are close to independent.`,
+    python: `import pandas as pd
+import numpy as np
+
+rng = np.random.default_rng(1)
+n = 500
+sector = rng.choice(["tech", "energy"], size=n, p=[0.8, 0.2])
+# cap bucket correlated WITH sector -- tech skews large-cap, energy skews
+# small-cap, exactly the imbalanced design that breaks sequential demeaning
+cap_bucket = np.where(
+    sector == "tech",
+    rng.choice(["large", "small"], size=n, p=[0.9, 0.1]),
+    rng.choice(["large", "small"], size=n, p=[0.2, 0.8]),
+)
+signal = rng.normal(0, 1, n) + (sector == "tech") * 0.5 + (cap_bucket == "large") * 0.8
+df = pd.DataFrame({"sector": sector, "cap_bucket": cap_bucket, "signal": signal})
+
+# sequential: demean by sector, THEN demean the residual by cap_bucket
+step1 = df["signal"] - df.groupby("sector")["signal"].transform("mean")
+sequential = step1.groupby(df["cap_bucket"]).transform(lambda s: s - s.mean())
+
+# joint: regress on both sets of dummies at once, take the residual
+dummies = pd.get_dummies(df[["sector", "cap_bucket"]], dtype=float)
+design = np.column_stack([dummies.to_numpy(), np.ones(n)])
+beta, *_ = np.linalg.lstsq(design, df["signal"].to_numpy(), rcond=None)
+joint = df["signal"].to_numpy() - design @ beta
+
+print("max abs diff:", np.max(np.abs(sequential.to_numpy() - joint)))
+# 0.6045 -- a large, non-trivial gap; sequential and joint do NOT agree here`,
+    trap: `Assuming sequential demeaning is "basically the same, just simpler code" without ever checking whether the two groupings are actually balanced against each other. It often tests fine on a roughly balanced toy example and then quietly gives a biased result in production once the real universe's sector/cap correlation shows up.`,
+    followUp: `Does the order of the sequential steps matter -- sector-then-cap-bucket versus cap-bucket-then-sector? (Yes -- when the groupings are correlated the two orderings generally give two different wrong answers, neither matching the joint regression; a procedure whose result depends on an arbitrary ordering choice isn't estimating a well-defined quantity, which is itself evidence the sequential approach isn't a safe approximation.)`,
+  },
 ];

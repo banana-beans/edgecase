@@ -4360,4 +4360,40 @@ print(localized.dt.tz_convert("UTC"))
     trap: `Reaching for ambiguous="infer" as a default fix without checking that the underlying rows are sorted in genuine chronological order first. On a feed that arrives slightly out of order, or a file concatenated from two sources, infer can flip which half of the repeated hour is "first," silently mislabeling an hour's worth of trades with the wrong UTC offset -- a bug that looks identical to correct output until someone computes a cross-venue time difference and it's off by exactly one hour.`,
     followUp: `The same file also needs to handle the spring-forward transition, where 2:00-2:59am never occurs at all that day. What does nonexistent="shift_forward" actually do with a naive timestamp that falls in that nonexistent hour, and when would you want shift_backward or a raw timedelta shift instead? (shift_forward moves the nonexistent local time ahead to the first valid instant after the gap, which matches what a real clock physically did; shift_backward instead rolls it back before the gap, which is rarely what you want for data ingestion, since it reassigns real trades to the wrong side of the jump.)`,
   },
+  {
+    id: "qr-calendars-20261220-half-day-early-close-bar-count-anomaly",
+    module: "calendars",
+    title: "A naive data-quality check that flags any day with an unusual intraday bar count misfires on legitimate half-day early closes (day after Thanksgiving, Christmas Eve) unless it's cross-referenced against a real exchange calendar first",
+    difficulty: "core",
+    question: `You build a check that flags any trading day whose intraday 5-minute bar count deviates more than 10% from the typical day's count, as a proxy for a feed outage or a truncated session. Running it on November data, it flags the day after Thanksgiving as broken. Is it? What's actually going on, and how do you fix the check?`,
+    thinking: `Before concluding anything is broken, ask whether that day is actually supposed to look different. The day after Thanksgiving, and Christmas Eve in most years, are NYSE-scheduled early closes -- the exchange shuts trading at 1:00pm instead of 4:00pm, by design, published well in advance. A bar-count check with no notion of the exchange's actual calendar can't distinguish "the session ended 3 hours early because that's the published schedule" from "the feed died 3 hours early" -- both produce an identical symptom, a short bar count for that date. The fix isn't a tighter or looser threshold, it's a better definition of "typical": pull the exchange's calendar (pandas_market_calendars, or a maintained early-close list) and either exclude those dates from the check or compute each day's expected bar count from its own scheduled session length before comparing.`,
+    answer: `It's not broken -- the day after Thanksgiving is a scheduled NYSE early close (1:00pm instead of 4:00pm), so a legitimately shorter session produces a legitimately shorter bar count. A check that doesn't know the exchange's calendar can't tell a scheduled early close apart from a real outage, since both look identical from bar count alone. Fix it by cross-referencing known early-close dates and computing each day's expected bar count from its own scheduled session length, not one global "typical day" threshold.`,
+    python: `import pandas as pd
+
+# 5-minute bars for 5 trading days; day index 3 is a scheduled NYSE
+# early close (day after Thanksgiving: 09:30-13:00, not 09:30-16:00)
+days = pd.bdate_range("2026-11-24", periods=5)
+bar_counts = {}
+for i, d in enumerate(days):
+    close_hour = 13 if i == 3 else 16
+    start = d + pd.Timedelta(hours=9, minutes=30)
+    end = d + pd.Timedelta(hours=close_hour)
+    bar_counts[d] = len(pd.date_range(start, end, freq="5min"))
+
+counts = pd.Series(bar_counts)
+median_count = counts.median()
+
+# naive check: flag anything more than 10% off the median bar count
+naive_flag = (counts - median_count).abs() > 0.1 * median_count
+print("naively flagged:", counts.index[naive_flag].tolist())
+# [Timestamp('2026-11-27')] -- the scheduled early close, not a real outage
+
+# fix: exclude known scheduled early-close dates before flagging anything
+known_early_closes = {pd.Timestamp("2026-11-27")}
+real_anomaly = naive_flag & ~counts.index.isin(known_early_closes)
+print("real anomalies:", counts.index[real_anomaly].tolist())
+# [] -- nothing left once the legitimate early close is excluded`,
+    trap: `Hard-coding a tolerance band around the typical day's bar count and calling it done -- it "works" until the next early-close date that wasn't in whatever sample tuned the tolerance, or until a short session falls just inside the band one year and just outside it the next if the published schedule shifts slightly.`,
+    followUp: `Your universe spans NYSE and LSE listings of the same name. Do they share one early-close calendar? (No -- each exchange publishes its own schedule independently, so a single early-close list valid for one exchange will misclassify the other market's sessions; you need a per-exchange calendar, not one global list.)`,
+  },
 ];

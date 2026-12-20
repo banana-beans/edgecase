@@ -4534,4 +4534,34 @@ print("Information ratio: ", round(info_ratio, 2))
     trap: `Treating IR as "a worse version of Sharpe" and concluding the strategy underperforms because 0.3 is a smaller number than 1.2. They're on different scales measuring different things -- a 0.3 information ratio needs to be judged against typical active-management IRs (where anything above roughly 0.5 is considered strong and consistently above 1.0 is rare), not against the Sharpe ratio computed on the same strategy.`,
     followUp: `What happens to the information ratio, holding the strategy's actual positions fixed, if you swap the benchmark for one the strategy happens to be less correlated with? (Tracking error goes up because the strategy and the new benchmark diverge more, so the IR's denominator grows and the ratio falls -- the IR is a statement about skill relative to a SPECIFIC benchmark choice, and picking a different, less-appropriate benchmark can make an identical set of positions look like it has much less skill.)`,
   },
+  {
+    id: "qr-analytics-20261220-hit-rate-alone-misleading-without-payoff-ratio",
+    module: "analytics",
+    title: "A strategy with a 30% win rate sounds bad in isolation, but can be highly profitable if the average win is large enough relative to the average loss -- hit rate only means something alongside the payoff ratio and the breakeven win rate it implies",
+    difficulty: "warmup",
+    question: `A new systematic strategy shows a 30% hit rate across 2,000 trades -- it loses money on 7 out of every 10 trades. Your PM's first reaction is that this looks broken. You pull the trade log and it's actually been solidly profitable. How is that possible, and what two additional numbers do you need to explain it?`,
+    thinking: `Separate two questions a single hit-rate number conflates: how often you're right, and how much you make when right versus how much you lose when wrong. A strategy can be profitable at a low hit rate if its average win is a large enough multiple of its average loss -- that ratio is the payoff ratio (average win / average loss), and the two combine into a breakeven hit rate: 1 / (1 + payoff ratio), the minimum win rate needed to break even at that payoff ratio. A trend-following or options-buying style often looks exactly like this -- frequent small losses funded by occasional large wins -- while a mean-reversion or premium-selling style tends to invert it, a high hit rate funding rare but large losses. Hit rate alone tells you nothing about which regime you're in.`,
+    answer: `A low hit rate can still be profitable if the payoff ratio -- average win divided by average loss -- is high enough. The breakeven hit rate for a given payoff ratio is 1/(1+payoff ratio): at a 3.65x payoff ratio, you only need to win about 21.5% of the time to break even, so a 30% hit rate with that payoff profile is comfortably profitable, not broken. You need hit rate, average win, and average loss together (or equivalently hit rate and payoff ratio) -- any one alone doesn't tell you whether the strategy makes money.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(7)
+n_trades = 2000
+is_win = rng.random(n_trades) < 0.30                        # 30% hit rate
+win_pnl = rng.gamma(shape=2.0, scale=150, size=n_trades)     # avg win ~300
+loss_pnl = -rng.gamma(shape=2.0, scale=40, size=n_trades)    # avg loss ~80
+
+hit_rate = is_win.mean()
+avg_win = win_pnl[is_win].mean()
+avg_loss = -loss_pnl[~is_win].mean()
+payoff_ratio = avg_win / avg_loss
+breakeven_hit_rate = 1 / (1 + payoff_ratio)
+
+print("hit rate:", round(hit_rate, 3))                      # 0.3
+print("payoff ratio:", round(payoff_ratio, 2))               # 3.65
+print("breakeven hit rate needed:", round(breakeven_hit_rate, 3))  # 0.215
+print("total pnl:", round(float(np.where(is_win, win_pnl, loss_pnl).sum()), 0))  # 64175
+# 30% hit rate comfortably clears a ~21.5% breakeven -- solidly profitable`,
+    trap: `Judging a strategy's quality from hit rate alone in either direction -- a high hit rate with a bad payoff ratio (many small wins funding one rare catastrophic loss) can be a net loser despite "winning most of the time," exactly the failure mode that blows up strategies that look great until the one day they don't.`,
+    followUp: `Which style typically has a low hit rate with a high payoff ratio, versus the reverse? (Trend-following and long-volatility strategies typically show low hit rate, high payoff ratio -- lots of small false signals funded by rare big trends or tail moves; premium-selling and mean-reversion strategies typically invert it -- high hit rate, low payoff ratio, collecting small gains most of the time against rare but large losses when the thesis fails.)`,
+  },
 ];

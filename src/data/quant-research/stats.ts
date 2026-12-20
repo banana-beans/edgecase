@@ -4756,4 +4756,35 @@ print("two-way clustered: ", round(cluster_twoway.bse["value"], 5))
     trap: `Clustering by date alone and calling it solved, without checking whether a persistent stock-level effect is also present. If both correlation sources exist but you only cluster away the one you thought to check for, the remaining uncorrected dimension still inflates the t-stat, just by less than the fully-uncorrected version did -- it can look like a careful fix while still materially overstating significance.`,
     followUp: `Your panel is unbalanced -- some stocks have 60 months of history, recent listings have only 6. Does cluster-robust standard errors handle that gracefully, or does it introduce a new problem? (The clustering math itself handles unequal group sizes fine, but a cluster with very few observations contributes little useful information to its own variance estimate, and with FEW total clusters along the sparser dimension -- say, only a handful of distinct months -- cluster-robust standard errors become unreliable regardless of row count; the number of CLUSTERS matters more than the number of rows.)`,
   },
+  {
+    id: "qr-stats-20261220-rank-ic-vs-pearson-ic-leverage-point-sensitivity",
+    module: "stats",
+    title: "A couple of extreme leverage points -- a bad print or a genuine but rare outlier day -- can make the Pearson IC between a signal and forward returns look spuriously strong or spuriously weak; rank IC (Spearman) is far more robust because it only cares about order, not magnitude",
+    difficulty: "warmup",
+    question: `You compute the information coefficient (IC) between a signal and next-day forward returns across 500 stock-days as a plain Pearson correlation, and get a respectable 0.34. A colleague recomputes it as a rank correlation -- correlating the RANKS of the signal against the ranks of forward returns instead of the raw values -- and gets -0.07, essentially zero. What happened, and which number should you trust?`,
+    thinking: `When two correlation measures disagree this dramatically, check what's actually driving each number rather than which formula is "more correct" in the abstract. Pearson correlation is a sum over squared deviations from the mean, so a small number of extreme-magnitude points can dominate the sum regardless of how the bulk of the data behaves -- two or three leverage points with large values that happen to share sign can manufacture a correlation that has nothing to do with the relationship in the other 497 observations. Rank correlation converts every value to its order first, so an extreme point only ever contributes as much as any other point -- being the single largest value counts the same as being just slightly larger than the next one. If Pearson says 0.34 and rank says -0.07, that's strong evidence the 0.34 is a couple of points' artifact, not signal spread across the data -- always plot the scatter before reporting an IC that surprises you.`,
+    answer: `The scatter almost certainly has a couple of extreme leverage points -- large signal and return values on the same day or two, possibly a bad print -- that dominate the sum-of-squared-deviations Pearson correlation is built from, while contributing no more than any other point to a rank correlation. When the two disagree this sharply, trust the rank number and go look at the scatter: it's very likely the Pearson IC is an artifact of a tiny number of points, not real predictive signal spread across the full sample.`,
+    python: `import pandas as pd
+import numpy as np
+
+rng = np.random.default_rng(4)
+n = 500
+# essentially NO real relationship in the bulk of the data
+signal = rng.normal(0, 1, n)
+fwd_return = rng.normal(0, 1, n)
+
+# two extreme leverage points sharing sign -- e.g. a bad print that
+# spiked both the signal and the realized return on the same two days
+signal[0], fwd_return[0] = 15, 12
+signal[1], fwd_return[1] = -14, -11
+
+pearson_ic = np.corrcoef(signal, fwd_return)[0, 1]
+# rank IC: correlate the RANKS, not raw values -- equivalent to Spearman
+rank_ic = np.corrcoef(pd.Series(signal).rank(), pd.Series(fwd_return).rank())[0, 1]
+
+print("pearson IC:", round(pearson_ic, 3))   # 0.344 -- looks like real signal
+print("rank IC:   ", round(rank_ic, 3))      # -0.065 -- the honest number`,
+    trap: `Reporting the Pearson IC because it's the "standard" number everyone expects, without ever looking at the underlying scatter or comparing it to the rank IC as a sanity check. A couple of leverage points can make a genuinely useless signal look investable, or a genuinely useful signal look worthless, and you won't know which without checking.`,
+    followUp: `If you confirm it's a couple of leverage points, should you just drop them and recompute Pearson? (Reasonable as a diagnostic step to confirm the diagnosis, but dropping outliers ad hoc to get an expected number is a bias risk of its own -- the more defensible production fix is usually using rank IC as the primary metric going forward, or winsorizing signal and return values at fixed percentiles BEFORE computing IC, decided in advance rather than after seeing which points are inconvenient.)`,
+  },
 ];

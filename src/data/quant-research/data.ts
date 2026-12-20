@@ -4623,4 +4623,36 @@ print(panel.loc["AAPL"])`,
     trap: `Looping over the dict, assigning df["ticker"] = ticker inside the loop, then pd.concat(list_of_frames, ignore_index=True). It works until one symbol's frame has a column the others don't -- concat on a plain list still aligns columns by name, so that part is fine, but ignore_index=True throws away the date index entirely, leaving you to reconstruct a usable (ticker, date) key from scratch after the fact.`,
     followUp: `The per-symbol frames don't all cover the same date range -- AAPL starts trading data in 2015, a recent IPO only has 2024 onward. Does pd.concat(dict, names=[...]) handle that correctly, and what does the resulting panel look like for the dates the IPO doesn't have? (Yes -- each frame keeps its own date index, so the combined MultiIndex simply has no rows for dates a given ticker didn't contribute; it's a union of each frame's own index, not a cross-product that would need backfilling with NaN rows.)`,
   },
+  {
+    id: "qr-data-20261220-wide-to-long-depth-levels",
+    module: "data",
+    title: "Order book snapshots arrive as wide bid1/ask1/bid2/ask2-style columns per depth level -- pd.wide_to_long reshapes that into a tidy (symbol, level) panel in one call, instead of a manual loop building long frames level by level",
+    difficulty: "core",
+    question: `A market data vendor gives you one row per symbol per snapshot, with a separate pair of columns for each depth level -- bid1, ask1, bid2, ask2, bid3, ask3, and so on. You need a tidy long-format frame with one row per (symbol, level) and real "bid"/"ask" columns, to compute per-level features like a depth-weighted mid price. What's the built-in pandas tool for this reshape, and what do you need to set up first?`,
+    thinking: `Think about what shape you're starting from: wide, with the level number baked directly into the column name rather than into a value. That's exactly the pattern pd.wide_to_long is built for -- it needs a stubname (the constant prefix, here "bid" and "ask"), an i= identifier column that stays fixed per group (symbol), and a j= name for the level suffix it peels off into a real column. The gotcha is that it matches suffixes positionally against the stub prefix, so naming has to line up exactly -- a column like bid_1 instead of bid1, or levels numbered 0 when you expected 1, won't raise an error, it'll just leave that stub's values NaN wherever the match fails. Always check the resulting row count and null counts before trusting the reshape.`,
+    answer: `pd.wide_to_long(df, stubnames=["bid", "ask"], i="symbol", j="level") pivots the depth-level suffix out of the column names into a real "level" column, giving one row per (symbol, level) in a single call. It depends on an exact match between the stub prefix and the numeric suffix pattern -- a naming mismatch doesn't error, it silently leaves that stub NaN for the unmatched rows, so always check the output's shape and non-null counts before trusting it.`,
+    python: `import pandas as pd
+
+depth = pd.DataFrame({
+    "symbol": ["AAPL", "MSFT"],
+    "bid1": [189.50, 402.10], "ask1": [189.52, 402.14],
+    "bid2": [189.48, 402.05], "ask2": [189.55, 402.20],
+})
+
+# stubnames = constant prefixes; i = id column that stays fixed per group;
+# j = name given to the peeled-off numeric suffix (the depth level)
+long = pd.wide_to_long(depth, stubnames=["bid", "ask"], i="symbol", j="level")
+long = long.reset_index().sort_values(["symbol", "level"])
+print(long)
+#   symbol  level     bid     ask
+# 0   AAPL      1  189.50  189.52
+# 2   AAPL      2  189.48  189.55
+# 1   MSFT      1  402.10  402.14
+# 3   MSFT      2  402.05  402.20
+
+# sanity check before trusting it: rows should equal symbols * distinct levels
+assert len(long) == long["symbol"].nunique() * long["level"].nunique()`,
+    trap: `Assuming a mismatch between the stub prefix and the actual column suffix pattern raises an error -- it doesn't. A vendor naming columns bid_lvl1 instead of bid1, or numbering levels 0-indexed when you pass j starting at 1, silently returns NaN for whatever it couldn't match, which looks like missing market data rather than a reshape bug unless you check coverage first.`,
+    followUp: `What if one symbol in the panel only quotes 3 depth levels while another quotes 10? (It still works -- the shallower symbol's rows for levels 4 through 10 come back as NaN rather than being dropped, since the reshape is defined by the union of every level found across all stub columns in the wide frame, not computed separately per symbol.)`,
+  },
 ];

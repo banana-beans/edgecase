@@ -4584,4 +4584,35 @@ print(f"correlation between |gap| and imbalance size: {corr_check:.2f}")`,
     trap: `Treating the small average gap as "vendor rounding noise" and widening the reconciliation tolerance to make the alerts go away, instead of asking why the gap's SIZE correlates with a specific market-structure variable (imbalance) rather than being randomly distributed. A tolerance band tuned to hide a systematic source-switch doesn't fix anything -- it just stops you from noticing it, right as the bias is largest on exactly the days a closing-auction-sensitive strategy cares about most.`,
     followUp: `Your backtest's fills are modeled off this same "close" field, assuming it's the official auction print you could actually trade at via a market-on-close order. What does the undetected switch do to a strategy that trades MOC orders around earnings-adjacent imbalance days specifically? (It quietly degrades fill realism precisely on the days the strategy cares most about -- the backtest ends up pricing MOC fills off a number that was never actually achievable through an MOC order for the affected period, overstating or understating edge exactly where the strategy's thesis concentrates.)`,
   },
+  {
+    id: "qr-cleaning-20261220-detect-unflagged-stock-split-price-volume-discontinuity",
+    module: "cleaning",
+    title: "Detecting a stock split that a vendor's feed didn't flag, by checking for a price drop near a clean ratio paired with an inverse jump in volume on the same day -- not just a large one-day price move",
+    difficulty: "hard",
+    question: `One of your price vendors sometimes fails to flag corporate action adjustments -- a stock does a 2-for-1 split and the feed just shows the price roughly halving overnight with no split indicator set. A naive outlier filter would see "a huge one-day return" and might winsorize or drop the day as bad data, which is wrong -- the price move is real, it needs an adjustment factor applied, not a trim. How do you detect this case specifically, without relying on the vendor's flag?`,
+    thinking: `Separate two very different explanations for a huge one-day return: a genuine price shock (earnings surprise, M&A news) versus a mechanical unit change where nothing about the company's value moved at all. The tell that distinguishes them is volume, not price alone -- a real split multiplies share count by the split ratio, so volume jumps by close to the INVERSE of the price ratio on the exact same day, because the same dollar amount of trading now takes roughly twice as many shares to represent at half the price. A genuine news-driven shock has no structural reason to come with a precisely inverse volume jump on that same day. So the detector isn't "is this return large," it's "is this return close to a clean fractional ratio AND does volume move by close to the inverse of that same ratio on the same day" -- a joint condition a single-variable outlier filter can't express.`,
+    answer: `Check for the two-sided signature of a split, not just the size of the return: a price drop close to a clean ratio (around -50% for 2-for-1, -67% for 3-for-1) on the same day as a volume jump close to the inverse of that ratio. A genuine price shock has no reason to pair with a precisely inverse volume move; a mechanical split does, since share count and price move in exactly offsetting directions while nothing about the company changed. Flag days meeting both conditions and apply a split adjustment factor -- don't winsorize or drop them.`,
+    python: `import pandas as pd
+
+dates = pd.date_range("2026-01-01", periods=6, freq="D")
+# a 2-for-1 split lands between day 2 and day 3; this vendor's feed has
+# no split-flag column set, so a naive check only sees a huge return
+close = pd.Series([100.0, 101.0, 102.0, 51.3, 51.8, 52.0], index=dates)
+volume = pd.Series([1_000_000, 1_050_000, 980_000, 1_960_000, 2_010_000, 1_990_000], index=dates)
+
+ret = close.pct_change()
+vol_ratio = volume / volume.shift(1)
+
+# real split candidate: price drops near a clean ratio AND volume jumps
+# by close to the INVERSE ratio on the SAME day
+split_candidate = ret.between(-0.6, -0.4) & vol_ratio.between(1.6, 2.4)
+print(pd.DataFrame({"ret": ret.round(3), "vol_ratio": vol_ratio.round(2), "flag": split_candidate}))
+
+implied_factor = (1 / (1 + ret)).round(0)
+flagged = implied_factor[split_candidate]
+print("implied split factor:", flagged.iloc[0] if len(flagged) else None)
+# implied split factor: 2.0 -- apply as an adjustment, don't winsorize this day`,
+    trap: `Treating this as a univariate outlier problem and winsorizing or clipping the return -- that corrupts the pre-split history's comparability to post-split prices (dampening a real, fully explainable price-level change) while doing nothing to fix the actual issue, which is that every price and volume figure before the split date needs rescaling by the split factor, not softening.`,
+    followUp: `What about a reverse split (e.g. 1-for-10), common for a struggling small-cap trying to stay above an exchange's minimum price requirement? Does the same joint check catch it? (Yes, symmetrically -- a reverse split shows a large POSITIVE one-day return close to a clean multiple, like +900% for 1-for-10, paired with a volume drop to roughly 1/10th, the same joint signature just flipped in direction.)`,
+  },
 ];

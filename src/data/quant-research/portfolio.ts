@@ -4537,4 +4537,36 @@ print("pair weights at correlation 0.2:", w_ordinary.round(2))
     trap: `Fixing this by hard-capping position size per name uniformly across the whole book. That caps the SYMPTOM for this one pair but doesn't address the underlying cause, and the same mechanism will quietly re-emerge the next time two different names happen to be highly correlated in-sample -- the robust fix is shrinking the covariance matrix itself (or capping exposure to near-collinear clusters specifically) so the optimizer's inputs are less overconfident in the first place.`,
     followUp: `How does adding a turnover penalty or a transaction-cost term to the objective change this specific failure mode, versus adding an explicit position-size constraint? (A cost penalty makes the optimizer pay something proportional to how large the trade is to REACH that position, which discourages chasing a razor-thin estimated edge with a huge trade regardless of apparent risk -- a more general fix than a hard cap, since it scales down any noise-driven position rather than only the ones that happen to breach a fixed limit.)`,
   },
+  {
+    id: "qr-portfolio-20261220-shrinkage-covariance-singular-when-assets-exceed-periods",
+    module: "portfolio",
+    title: "A sample covariance matrix estimated from fewer time periods than assets (N > T) is singular or near-singular -- mean-variance optimization doesn't cleanly error on this, it silently returns nonsensical, wildly exploded weights, which is more dangerous than a crash",
+    difficulty: "hard",
+    question: `You're building a minimum-variance portfolio across 60 names in a sector book, using 40 days of daily returns to estimate the covariance matrix -- that's all the history the strategy has. Solving for minimum-variance weights with np.linalg.solve runs without raising any error, but the resulting weights are enormous, some over 1e8 in magnitude. What's actually going wrong, and why doesn't it just throw an exception?`,
+    thinking: `Count degrees of freedom before trusting a covariance estimate: with 60 assets, the sample covariance matrix has effectively at most T-1 = 39 independent directions of information from 40 time periods, but it's a 60x60 matrix that needs rank 60 to be invertible. It's mathematically guaranteed to be singular (rank at most min(N, T-1)) whenever assets outnumber observations, regardless of how clean the data is. This doesn't throw because floating-point arithmetic rarely produces an exactly singular matrix -- tiny rounding noise usually leaves it technically invertible but with a condition number in the quintillions, so a linear solver happily returns an answer dominated by numerical noise amplified through a huge inverse, rather than real variance/covariance structure. That's worse than an error, since it looks like a normal result. The fix is shrinkage -- blend the sample covariance toward a well-conditioned target with some shrinkage intensity, which guarantees full rank and keeps the solve numerically sane.`,
+    answer: `With 60 assets and only 40 observations, the sample covariance matrix has rank at most 39 -- it's mathematically guaranteed to be singular or extremely close to it whenever asset count exceeds the number of time periods. Floating-point noise usually keeps it just barely invertible rather than exactly singular, so the solver doesn't raise an error -- it returns an answer dominated by amplified numerical noise through a near-infinite condition number, producing absurd weights that look like a result instead of failing loudly. The fix is shrinkage: blend the sample covariance toward a well-conditioned target like a scaled identity matrix, which guarantees full rank and keeps the optimization numerically sane.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(5)
+n_assets, n_periods = 60, 40  # more assets than observations -- common early on
+returns = rng.normal(0, 0.01, (n_periods, n_assets))
+sample_cov = np.cov(returns, rowvar=False)
+
+print("rank:", np.linalg.matrix_rank(sample_cov), "of", n_assets)        # 39 of 60
+print("condition number:", np.linalg.cond(sample_cov))                   # ~4.3e18
+
+# solve() doesn't raise -- it returns an answer dominated by amplified
+# floating-point noise, not real covariance structure
+w_raw = np.linalg.solve(sample_cov, np.ones(n_assets))
+print("raw weight range:", w_raw.min(), w_raw.max())                     # ~-6e20 to 6e20
+
+# shrinkage: blend toward a well-conditioned target (scaled identity)
+target = np.eye(n_assets) * np.trace(sample_cov) / n_assets
+shrinkage_intensity = 0.3
+shrunk_cov = (1 - shrinkage_intensity) * sample_cov + shrinkage_intensity * target
+w_shrunk = np.linalg.solve(shrunk_cov, np.ones(n_assets))
+print("shrunk weight range:", w_shrunk.min(), w_shrunk.max())            # orders of magnitude saner`,
+    trap: `Treating "it ran without an exception" as evidence the covariance matrix and resulting weights are trustworthy. A silent numerical near-failure is more dangerous than a crash precisely because nothing flags it -- always check the condition number (np.linalg.cond) of a covariance matrix before trusting weights solved from it, especially whenever N is anywhere close to T.`,
+    followUp: `How do you pick the shrinkage intensity -- is 0.3 just a guess? (In production you don't hand-pick it; Ledoit-Wolf shrinkage derives the asymptotically optimal shrinkage intensity analytically from the data itself by minimizing expected estimation error against the true unknown covariance, and is implemented directly in sklearn.covariance.LedoitWolf rather than tuned by eye.)`,
+  },
 ];
