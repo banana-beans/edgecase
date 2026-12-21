@@ -4713,4 +4713,40 @@ print(members_event_aware.loc[delisting_effective_date - pd.Timedelta(days=2):].
     trap: `Defaulting to "use the announcement date's own return" for every company -- correct for BMO reports and systematically wrong for AMC ones. AMC reporting is common enough across large-caps that this isn't a rare edge case, it's close to a coin-flip across your universe.`,
     followUp: `What about a report that comes out DURING market hours? Which day's return do you use? (Neither convention cleanly applies -- the reaction starts partway through that session, so same-day return is contaminated by pre-announcement trading and next-day return misses the immediate reaction; the honest fix is usually measuring the reaction from the announcement timestamp with intraday data, or flagging and excluding these cases from a daily-bar feature rather than forcing them into either bucket.)`,
   },
+  {
+    id: "qr-pit-20261221-sequence-number-vs-arrival-timestamp-reordering",
+    module: "pit",
+    title: "Stamping a point-in-time record with the consumer's message-queue arrival timestamp, instead of the exchange's own sequence number, lets network reordering corrupt causal order",
+    difficulty: "core",
+    question: `Your tick capture writes each incoming message's point-in-time timestamp from the consumer's local wall clock the instant it reads the message off a Kafka topic. During a brief network blip, two messages for the same symbol arrive out of order -- the SECOND exchange event gets consumer-timestamped before the FIRST. What breaks downstream, and what should you stamp instead?`,
+    thinking: `Separate WHEN something happened at the source from WHEN you happened to observe it. The exchange's own sequence number (or exchange timestamp) encodes true causal order; consumer arrival time is subject to network jitter, retries, and reordering across partitions or brokers, and tells you nothing reliable about what actually happened first. Any PIT join or backtest fill logic keyed on arrival time inherits whatever noise the network introduced -- a merge_asof built on arrival-stamped ticks can match a trade to a quote that's logically stale even though it arrived "after." The fix: always preserve and sort by the exchange-assigned sequence number as the authoritative PIT key, and treat arrival time as a separate field for measuring your OWN pipeline latency, never as the ordering key for causal reconstruction.`,
+    answer: `Arrival timestamps reflect network and queue jitter, not causal order -- they can and do get reordered independent of what actually happened at the exchange. Always sort and join on the exchange's own sequence number as the true point-in-time key, and keep arrival time as a separate latency-measurement field, never as the ordering key for a merge_asof or any causal reconstruction.`,
+    python: `import pandas as pd
+
+# exchange_seq is the TRUE causal order; arrival_ts is consumer wall-clock,
+# which got scrambled by a brief network blip on rows 2 and 3
+events = pd.DataFrame({
+    "exchange_seq": [101, 102, 103, 104],
+    "arrival_ts": pd.to_datetime([
+        "2026-12-21 09:30:00.100",
+        "2026-12-21 09:30:00.300",  # seq 102 arrived LATE...
+        "2026-12-21 09:30:00.200",  # ...after seq 103, which arrived early
+        "2026-12-21 09:30:00.400",
+    ]),
+    "price": [100.00, 100.02, 100.01, 100.03],
+})
+
+# sorting by arrival time corrupts causal order: seq 103 now precedes seq 102
+by_arrival = events.sort_values("arrival_ts")
+print(by_arrival["exchange_seq"].tolist())  # [101, 103, 102, 104] -- wrong order
+
+# the exchange's own sequence number is the authoritative PIT key
+by_sequence = events.sort_values("exchange_seq")
+print(by_sequence["exchange_seq"].tolist())  # [101, 102, 103, 104] -- correct
+
+# a merge_asof built on the arrival-sorted frame would match against the
+# wrong "most recent" row for anything between seq 102 and 103`,
+    trap: `Assuming a message broker's partition ordering guarantees global causal order across symbols, or even reliably within one symbol once consumer retries or multiple partitions per symbol are involved. Partition-level ordering is a weaker guarantee than it sounds -- multiple producers or brokers can still interleave messages out of exchange sequence before they ever reach your consumer.`,
+    followUp: `What if the exchange's sequence number resets at midnight or rolls over? Treat it as monotonic only within a session/date, and make the sort key a tuple of (session_date, sequence_number) -- never the raw sequence number alone across a rollover boundary.`,
+  },
 ];

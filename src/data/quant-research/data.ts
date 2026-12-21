@@ -4655,4 +4655,36 @@ assert len(long) == long["symbol"].nunique() * long["level"].nunique()`,
     trap: `Assuming a mismatch between the stub prefix and the actual column suffix pattern raises an error -- it doesn't. A vendor naming columns bid_lvl1 instead of bid1, or numbering levels 0-indexed when you pass j starting at 1, silently returns NaN for whatever it couldn't match, which looks like missing market data rather than a reshape bug unless you check coverage first.`,
     followUp: `What if one symbol in the panel only quotes 3 depth levels while another quotes 10? (It still works -- the shallower symbol's rows for levels 4 through 10 come back as NaN rather than being dropped, since the reshape is defined by the union of every level found across all stub columns in the wide frame, not computed separately per symbol.)`,
   },
+  {
+    id: "qr-data-20261221-concat-join-inner-outer-column-alignment",
+    module: "data",
+    title: "pd.concat's join parameter: inner vs outer when combining frames with mismatched column sets",
+    difficulty: "core",
+    question: `You're stacking five vendors' daily holdings snapshots with pd.concat(), but vendor C's frame is missing a few metadata columns the others have. What does pd.concat do with those missing columns by default, and how do you force it to only keep columns common to every frame?`,
+    thinking: `Think about what concat actually has to decide when the column sets don't match: take the union (every column that appears anywhere) or the intersection (only columns every frame has). The join parameter controls exactly that -- the default, join="outer", takes the union and fills NaN wherever a given frame didn't have that column; join="inner" takes the intersection and silently drops any column that isn't common to all inputs. Neither option raises on a mismatch, which matters: a typo in one vendor's column name (holdigns vs holdings) looks identical to a genuinely missing column from concat's point of view, so outer quietly creates two near-duplicate columns instead of one, and inner quietly drops both. If schema consistency actually matters, check column sets explicitly before concatenating rather than trusting either join mode to catch the mistake for you.`,
+    answer: `The default join="outer" takes the union of columns across all frames, filling NaN wherever a given frame didn't have one. Pass join="inner" to take the intersection instead, keeping only columns present in every frame and silently dropping the rest. Neither mode raises on a mismatch, so a typo that creates a near-duplicate column name looks the same to concat as a genuinely missing column -- worth checking column sets explicitly first if that distinction matters.`,
+    python: `import pandas as pd
+
+vendor_a = pd.DataFrame({"ticker": ["AAPL"], "shares": [100], "sector": ["Tech"]})
+vendor_b = pd.DataFrame({"ticker": ["MSFT"], "shares": [50], "sector": ["Tech"]})
+vendor_c = pd.DataFrame({"ticker": ["GOOG"], "shares": [25]})  # missing "sector"
+
+# default join="outer": union of columns, NaN where a frame didn't have one
+stacked_outer = pd.concat([vendor_a, vendor_b, vendor_c], ignore_index=True)
+print(stacked_outer["sector"].isna().sum())  # 1 -- GOOG's row
+
+# join="inner": intersection of columns only, extra columns silently dropped
+stacked_inner = pd.concat([vendor_a, vendor_b, vendor_c], join="inner", ignore_index=True)
+print(stacked_inner.columns.tolist())  # ['ticker', 'shares'] -- 'sector' is gone entirely
+
+# guard against a typo creating a near-duplicate column instead of a true gap
+col_sets = [set(vendor_a.columns), set(vendor_b.columns), set(vendor_c.columns)]
+all_cols = set.union(*col_sets)
+for i, cols in enumerate(col_sets):
+    missing = all_cols - cols
+    if missing:
+        print("vendor index", i, "is missing:", missing)`,
+    trap: `Assuming pd.concat raises on mismatched columns the way a strict schema check would -- it never does. A column-name typo in one vendor's feed produces a near-duplicate column under outer join (two columns that should have been one, each half-full of NaN) rather than an error, and the same typo under inner join just silently vanishes along with the "real" column it should have matched.`,
+    followUp: `What if you want the outer union but also want to be alerted the moment a frame contributes a column no other frame has (catching exactly that typo case)? Compute the symmetric difference of column sets across all frames and raise before concatenating, rather than trusting concat's join behavior to surface the mismatch for you.`,
+  },
 ];

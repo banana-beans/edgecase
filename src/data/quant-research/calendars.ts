@@ -4396,4 +4396,42 @@ print("real anomalies:", counts.index[real_anomaly].tolist())
     trap: `Hard-coding a tolerance band around the typical day's bar count and calling it done -- it "works" until the next early-close date that wasn't in whatever sample tuned the tolerance, or until a short session falls just inside the band one year and just outside it the next if the published schedule shifts slightly.`,
     followUp: `Your universe spans NYSE and LSE listings of the same name. Do they share one early-close calendar? (No -- each exchange publishes its own schedule independently, so a single early-close list valid for one exchange will misclassify the other market's sessions; you need a per-exchange calendar, not one global list.)`,
   },
+  {
+    id: "qr-calendars-20261221-numpy-datetime64-unit-tzaware-roundtrip",
+    module: "calendars",
+    title: "numpy datetime64 arrays carry no timezone and a fixed unit (s, ms, ns) -- wrapping one in a pandas DatetimeIndex isn't the same as attaching a timezone",
+    difficulty: "warmup",
+    question: `A numpy-only upstream pipeline hands you an array of dtype datetime64[s] values that are actually UTC instants. You need to align them against a pandas DataFrame indexed by a tz-aware (America/New_York) DatetimeIndex. What goes wrong if you just do pd.DatetimeIndex(numpy_array), and what's the right conversion?`,
+    thinking: `numpy's datetime64 has no concept of timezone -- it's just an integer count of a fixed unit since epoch, always interpreted as naive. Wrapping it in pd.DatetimeIndex gives you a naive (tz-unaware) index, not a UTC-aware one, even though the underlying values genuinely represent UTC instants. Joining that naive index against a tz-aware one raises in pandas rather than silently guessing -- which is the system doing you a favor, because the alternative (quietly stripping tz from the other side, or assuming the naive values are already local time) would misalign everything by exactly the UTC offset with no error at all. The fix is explicit: tz_localize("UTC") first to state what the values already represent, then tz_convert to whatever zone you actually need for display or session-boundary logic.`,
+    answer: `pd.DatetimeIndex(arr) treats the numpy array as naive -- it has no way to know those integers represent UTC. You have to tz_localize("UTC") first to attach that fact explicitly, then tz_convert("America/New_York") if you need local wall-clock alignment. Joining a naive index against a tz-aware one raises in pandas, which is useful: it forces the UTC assumption into the open instead of letting you silently join on the wrong instant.`,
+    python: `import numpy as np
+import pandas as pd
+
+# upstream gives naive-looking values that are actually UTC instants
+raw = np.array(["2026-12-21T14:30:00", "2026-12-21T14:31:00"], dtype="datetime64[s]")
+
+naive_idx = pd.DatetimeIndex(raw)
+print(naive_idx.tz)  # None -- pandas has no idea these are UTC
+
+# correct conversion: say what they are, then convert to the zone you need
+utc_idx = naive_idx.tz_localize("UTC")
+ny_idx = utc_idx.tz_convert("America/New_York")
+print(ny_idx[0])  # 2026-12-21 09:30:00-05:00 -- same instant, NY wall clock
+
+target = pd.DataFrame({"px": [100.0, 101.0]}, index=pd.date_range(
+    "2026-12-21 09:30", periods=2, freq="min", tz="America/New_York"
+))
+
+# a naive index can't be aligned against a tz-aware one -- pandas raises
+# rather than silently guessing which instant you meant
+try:
+    target.reindex(naive_idx)
+except TypeError as e:
+    print("raised:", type(e).__name__)
+
+# the correctly localized/converted index aligns cleanly
+print(target.reindex(ny_idx))`,
+    trap: `Calling tz_localize("America/New_York") directly on the naive array (skipping the UTC step) when the values are actually UTC -- this reinterprets each UTC instant as if it were already New York wall-clock time, silently shifting every timestamp by 4-5 hours with no error raised anywhere.`,
+    followUp: `What if the numpy array mixes datetime64[s] and datetime64[ns] entries from two different upstream calls? Pandas upcasts to the finer (ns) resolution on concat, and a second-resolution array loses nothing doing so -- the risk runs the other direction: truncating an already-ns array down to seconds would silently drop real sub-second data, so always upcast, never downcast, when unifying resolutions.`,
+  },
 ];

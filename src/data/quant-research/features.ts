@@ -4718,4 +4718,40 @@ print("max abs diff:", np.max(np.abs(sequential.to_numpy() - joint)))
     trap: `Assuming sequential demeaning is "basically the same, just simpler code" without ever checking whether the two groupings are actually balanced against each other. It often tests fine on a roughly balanced toy example and then quietly gives a biased result in production once the real universe's sector/cap correlation shows up.`,
     followUp: `Does the order of the sequential steps matter -- sector-then-cap-bucket versus cap-bucket-then-sector? (Yes -- when the groupings are correlated the two orderings generally give two different wrong answers, neither matching the joint regression; a procedure whose result depends on an arbitrary ordering choice isn't estimating a well-defined quantity, which is itself evidence the sequential approach isn't a safe approximation.)`,
   },
+  {
+    id: "qr-features-20261221-pca-compress-correlated-ratios-before-after-winsorize",
+    module: "features",
+    title: "Compressing 20 correlated valuation ratios into a handful of PCA components -- and why winsorizing happens before the PCA, not after",
+    difficulty: "hard",
+    question: `You have 20 valuation ratios (P/E, P/B, EV/EBITDA, and 17 close cousins) that are all highly correlated with each other. You want to reduce them to 3-4 components with PCA before feeding them into a cross-sectional model. Where does winsorization belong in that pipeline, and what's the risk of skipping it?`,
+    thinking: `Think about what PCA actually optimizes: it finds the directions of maximum VARIANCE in the data, and variance is exactly the statistic a single extreme outlier distorts the most, since it enters as a squared deviation from the mean. If you run PCA on raw, un-winsorized ratios, the first principal component can end up pointed almost entirely at whichever handful of names have insane outlier values -- a near-zero book value blowing P/B up to 400 -- rather than capturing the genuine shared "cheap vs expensive" structure you actually want. Winsorize and standardize each raw ratio FIRST, per date, so every input is on a comparable, outlier-controlled scale, THEN run PCA across that cleaned cross-section. Winsorizing the PCA OUTPUT afterward doesn't fix this -- the component directions themselves are already corrupted by the time you see the output.`,
+    answer: `Winsorize (and standardize) each of the 20 raw ratios per date BEFORE running PCA, not after. PCA chases directions of maximum variance, so one un-winsorized name with a near-zero denominator can single-handedly tilt a whole principal component toward itself instead of the genuine shared valuation structure you're trying to extract. Winsorizing the output components afterward can't undo that -- the component loadings were already fit on the contaminated data.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+ratios = pd.DataFrame(
+    rng.normal(size=(500, 4)), columns=["pe", "pb", "ev_ebitda", "ps"]
+)
+ratios.loc[3, "pb"] = 400.0  # one name with a near-zero book value, a real outlier
+
+def winsorize_zscore(s: pd.Series, lower=0.01, upper=0.99) -> pd.Series:
+    # clip to percentile bounds FIRST, then z-score the clipped values --
+    # this is a per-date cross-sectional operation in real use
+    lo, hi = s.quantile(lower), s.quantile(upper)
+    clipped = s.clip(lo, hi)
+    return (clipped - clipped.mean()) / clipped.std()
+
+cleaned = ratios.apply(winsorize_zscore)
+
+# PCA via SVD on the cleaned, outlier-controlled inputs -- not the raw ones
+centered = cleaned - cleaned.mean()
+u, s, vt = np.linalg.svd(centered.to_numpy(), full_matrices=False)
+components = centered.to_numpy() @ vt[:3].T  # first 3 PCs, 500 x 3
+
+print(np.round(vt[0], 3))  # PC1 loadings -- should spread across all 4 ratios,
+# not concentrate on "pb" alone the way it would on the raw, un-winsorized data`,
+    trap: `Winsorizing only the final composite score after PCA, assuming that gives equivalent protection -- it doesn't. By the time you have the output components, the loadings that produced them were already fit on the contaminated inputs, so clipping the output just hides the symptom without fixing the actual distortion baked into the component directions.`,
+    followUp: `What if one ratio has a structurally different scale and sign convention, like a short-interest ratio that's always positive and right-skewed? Correlation-based PCA already implicitly standardizes relative scale, but skew still distorts the winsorization bounds themselves -- consider a rank or log transform for that one feature before it enters the same winsorize-then-PCA pipeline as the rest.`,
+  },
 ];

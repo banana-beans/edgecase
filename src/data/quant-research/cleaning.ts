@@ -4615,4 +4615,36 @@ print("implied split factor:", flagged.iloc[0] if len(flagged) else None)
     trap: `Treating this as a univariate outlier problem and winsorizing or clipping the return -- that corrupts the pre-split history's comparability to post-split prices (dampening a real, fully explainable price-level change) while doing nothing to fix the actual issue, which is that every price and volume figure before the split date needs rescaling by the split factor, not softening.`,
     followUp: `What about a reverse split (e.g. 1-for-10), common for a struggling small-cap trying to stay above an exchange's minimum price requirement? Does the same joint check catch it? (Yes, symmetrically -- a reverse split shows a large POSITIVE one-day return close to a clean multiple, like +900% for 1-for-10, paired with a volume drop to roughly 1/10th, the same joint signature just flipped in direction.)`,
   },
+  {
+    id: "qr-cleaning-20261221-share-class-suffix-dotted-identifier-split",
+    module: "cleaning",
+    title: "A vendor's dotted identifier scheme (BRK.A, BRK.B, BF.B) breaks under a naive split('.') meant to strip an exchange suffix",
+    difficulty: "warmup",
+    question: `You're normalizing tickers across vendors. One vendor appends an exchange suffix with a dot, like AAPL.O for Nasdaq. You write ticker.str.split('.').str[0] to strip it -- and it silently mangles BRK.A and BRK.B into the same root symbol BRK, merging two distinct, independently-priced share classes into one instrument. How do you fix the parsing?`,
+    thinking: `The core issue is that a dot in a ticker string isn't always a delimiter you control -- sometimes it's genuinely part of the identifier (a share-class letter), sometimes it's a vendor-appended venue suffix, and you cannot tell the two apart by splitting on punctuation alone. You need a reference, not a regex guess: either an explicit known-suffix map for venue codes (.O, .OQ, .N) that you strip only when the trailing piece actually matches one of those codes, or better, a real identifier field (CUSIP, ISIN, FIGI) that never needed parsing in the first place. The actual fix is almost always "don't recover structure by parsing a human-readable ticker string -- use a dedicated identifier when one exists, and when it doesn't, strip known suffixes via an explicit lookup, never a blind split."`,
+    answer: `A plain split on "." can't tell "this dot is a venue suffix" apart from "this dot is a real part of the identifier." Strip venue suffixes with an explicit known-suffix map (or a vendor-supplied flag) instead of string splitting, and never collapse a share-class suffix -- BRK.A and BRK.B are different instruments with different prices, not formatting variants of the same one.`,
+    python: `import pandas as pd
+
+raw = pd.Series(["AAPL.O", "BRK.A", "BRK.B", "MSFT.O", "BF.B"])
+
+# BUG: a blind split on "." treats every dot as a delimiter to strip,
+# which silently merges BRK.A and BRK.B into the same root "BRK"
+buggy = raw.str.split(".").str[0]
+print(buggy.tolist())  # ['AAPL', 'BRK', 'BRK', 'MSFT', 'BF'] -- two share classes collapsed
+
+# FIX: only strip suffixes you KNOW are venue codes, via an explicit map,
+# and leave anything else -- including real share-class letters -- alone
+KNOWN_VENUE_SUFFIXES = {"O", "OQ", "N", "PK"}
+
+def strip_venue_suffix(ticker: str) -> str:
+    root, sep, suffix = ticker.rpartition(".")
+    if sep and suffix in KNOWN_VENUE_SUFFIXES:
+        return root
+    return ticker  # no dot, or the suffix isn't a known venue code -- leave as-is
+
+fixed = raw.map(strip_venue_suffix)
+print(fixed.tolist())  # ['AAPL', 'BRK.A', 'BRK.B', 'MSFT', 'BF.B']`,
+    trap: `Treating every dot in a ticker string as equivalent "noise" to strip. The same character encodes two completely different things depending on vendor convention, and a rule that handles one correctly (venue suffixes) will actively destroy information in the other (share classes) unless it checks against a known list instead of just splitting.`,
+    followUp: `What if a venue suffix AND a share-class suffix both appear, like BRK.A.N? Parse right to left against the known venue-suffix map first (vendors append it last), strip only that known trailing suffix, and leave whatever remains -- including any share-class dot -- untouched.`,
+  },
 ];

@@ -4564,4 +4564,33 @@ print("total pnl:", round(float(np.where(is_win, win_pnl, loss_pnl).sum()), 0)) 
     trap: `Judging a strategy's quality from hit rate alone in either direction -- a high hit rate with a bad payoff ratio (many small wins funding one rare catastrophic loss) can be a net loser despite "winning most of the time," exactly the failure mode that blows up strategies that look great until the one day they don't.`,
     followUp: `Which style typically has a low hit rate with a high payoff ratio, versus the reverse? (Trend-following and long-volatility strategies typically show low hit rate, high payoff ratio -- lots of small false signals funded by rare big trends or tail moves; premium-selling and mean-reversion strategies typically invert it -- high hit rate, low payoff ratio, collecting small gains most of the time against rare but large losses when the thesis fails.)`,
   },
+  {
+    id: "qr-analytics-20261221-long-short-carry-vs-price-return-decomposition",
+    module: "analytics",
+    title: "A dollar-neutral long-short book's total return splits into a price-return component and a net financing carry component -- and a 'flat' book can still make or lose money purely from carry",
+    difficulty: "core",
+    question: `Your long-short book is dollar-neutral, and this month the long and short legs' PRICE moves roughly canceled out -- yet the book posted a small positive return. The PM asks where that return came from if price action was a wash. What's the other component, and how do you decompose it?`,
+    thinking: `For a dollar-neutral long-short book, total P&L has at least two separable sources: the price-return spread between the long and short legs (which can genuinely net to near zero if both sides moved together), and the FINANCING/carry leg. On the short side you typically receive a rebate on the cash proceeds from the short sale, minus the stock's own borrow fee you pay the lender; on the long side you pay financing or margin interest on the capital deployed. Net financing carry equals short rebate earned, minus borrow fee paid, minus long financing cost -- and it accrues daily regardless of whether prices moved at all. In a flat-price month this carry leg can be the ENTIRE realized return, and decomposing it explicitly matters: it tells the PM the signal was flat and the book just collected a structural, largely signal-independent spread from financing rates, which behaves very differently across rate regimes than genuine stock-picking skill.`,
+    answer: `The other source is net financing carry -- short-sale rebate interest received, minus the stock borrow fee paid, minus financing or margin interest paid on the long leg's capital. It accrues daily independent of price moves, so in a month where the long and short legs' prices roughly offset, carry can be the entire realized return. Decompose total return into price-return spread plus net carry explicitly, because conflating the two means mistaking a structural financing-rate effect for signal skill.`,
+    python: `# one month, dollar-neutral book: long and short legs' prices roughly offset
+long_price_return = 0.0120    # 1.2% on the long leg's notional
+short_price_return = 0.0110   # the shorted name ALSO rose ~1.1% -- you owe that move
+
+# price-return spread: long leg gain minus what you owe on the short's move
+price_spread = long_price_return - short_price_return  # a near wash, not exactly zero
+
+short_rebate_rate_monthly = 0.0030    # interest earned on short-sale cash proceeds
+borrow_fee_rate_monthly = 0.0008      # fee paid to borrow the shorted stock
+long_financing_rate_monthly = 0.0012  # margin interest paid on long capital
+
+net_carry = short_rebate_rate_monthly - borrow_fee_rate_monthly - long_financing_rate_monthly
+
+total_return = price_spread + net_carry
+
+print(round(price_spread, 4))   # 0.0010 -- price action really was close to a wash
+print(round(net_carry, 4))      # 0.0010 -- but carry alone added another 10bps
+print(round(total_return, 4))   # 0.0020 -- the small positive return the PM noticed`,
+    trap: `Attributing the whole month's positive return to "the signal worked" without decomposing it. If it was actually carry-driven, that return is sensitive to prevailing short-rebate and borrow-fee levels -- which move with the broader rate environment -- not to the quality of the long and short picks, and will behave completely differently once rates change.`,
+    followUp: `How would a persistently hard-to-borrow short name change this decomposition? Its borrow fee can exceed the short rebate entirely, turning that position's carry NEGATIVE even while the book stays dollar-neutral overall -- so carry should really be computed per position and summed, not estimated as one blended book-level rate, especially when a handful of names are expensive to borrow.`,
+  },
 ];

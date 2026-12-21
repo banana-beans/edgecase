@@ -4787,4 +4787,35 @@ print("rank IC:   ", round(rank_ic, 3))      # -0.065 -- the honest number`,
     trap: `Reporting the Pearson IC because it's the "standard" number everyone expects, without ever looking at the underlying scatter or comparing it to the rank IC as a sanity check. A couple of leverage points can make a genuinely useless signal look investable, or a genuinely useful signal look worthless, and you won't know which without checking.`,
     followUp: `If you confirm it's a couple of leverage points, should you just drop them and recompute Pearson? (Reasonable as a diagnostic step to confirm the diagnosis, but dropping outliers ad hoc to get an expected number is a bias risk of its own -- the more defensible production fix is usually using rank IC as the primary metric going forward, or winsorizing signal and return values at fixed percentiles BEFORE computing IC, decided in advance rather than after seeing which points are inconvenient.)`,
   },
+  {
+    id: "qr-stats-20261221-exact-binomial-vs-normal-approx-small-sample-winrate",
+    module: "stats",
+    title: "A strategy wins 18 of 25 trades -- is a normal-approximation z-test on the win rate trustworthy at this sample size, or do you need the exact binomial test?",
+    difficulty: "warmup",
+    question: `After 25 trades, a strategy has an 18-7 win record, a 72% win rate. You want to test whether that's significantly above a 50% coin-flip baseline. Why might a quick z-test on the proportion be misleading here, and what should you use instead?`,
+    thinking: `The normal approximation to a binomial relies on the sample being large enough for the central limit theorem to kick in -- a common rule of thumb wants n*p and n*(1-p) both comfortably above roughly 5-10. At n=25 with p near 0.5 that's borderline (n*p=12.5), and the approximation can meaningfully misstate the p-value, usually making you MORE confident than you should be. With a sample this small and discrete, just compute the EXACT binomial p-value directly: the probability under the null of seeing 18 or more wins out of 25 at p=0.5, summing the actual discrete PMF rather than approximating it with a continuous normal curve. It costs nothing extra to compute exactly (one scipy call), so there's rarely a reason to lean on the approximation once exact computation is this cheap.`,
+    answer: `At n=25 the normal approximation to the binomial is borderline and can understate the true p-value, especially one-sided and near the tails. Compute the exact binomial p-value directly -- scipy's binomtest sums the actual discrete PMF rather than approximating it with a continuous curve -- and since it costs nothing extra to compute exactly, there's little reason to lean on the normal approximation at this sample size at all.`,
+    python: `from scipy import stats
+
+wins, n = 18, 25
+
+# exact binomial test: sums the actual discrete PMF under H0: p=0.5,
+# no large-sample approximation involved
+exact = stats.binomtest(wins, n, p=0.5, alternative="greater")
+print(round(exact.pvalue, 4))
+
+# normal (Wald) approximation to the same question, for comparison
+phat = wins / n
+se = (0.5 * 0.5 / n) ** 0.5
+z = (phat - 0.5) / se
+approx_pvalue = 1 - stats.norm.cdf(z)
+print(round(approx_pvalue, 4))
+
+# the exact Clopper-Pearson 95% CI for the true win rate -- not the
+# normal-approximation (Wald) interval, same small-sample caveat applies
+ci = exact.proportion_ci(confidence_level=0.95)
+print(round(ci.low, 3), round(ci.high, 3))`,
+    trap: `Running a two-sided test when you actually had a directional prior going in (you expected the strategy to win more than it loses, not just "differ from 50% in either direction") -- that understates significance by roughly half relative to the one-sided alternative you actually meant to test.`,
+    followUp: `What's the exact 95% confidence interval for the true win rate, not just the point estimate of 72%? Use the Clopper-Pearson (exact) interval rather than the Wald interval built from the normal approximation, for the same small-sample reason -- scipy's binomtest exposes it directly via proportion_ci().`,
+  },
 ];

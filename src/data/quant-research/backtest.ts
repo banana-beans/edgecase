@@ -4555,4 +4555,42 @@ print("correct cumulative pnl:", round(correct_pnl.sum(), 4))  # 0.016`,
     trap: `Assuming the one-day-lag pattern is a universal, strategy-agnostic fix for lookahead bias. It's correct only for a strategy that genuinely re-establishes its full position fresh every day; for anything with a multi-day holding period, it's testing an unintended 1-day variant of the strategy, not a lookahead-safe version of the intended one.`,
     followUp: `Does this overlapping-tranche structure change how you compute the strategy's Sharpe ratio, beyond just the P&L? (Yes -- overlapping tranches induce serial correlation in daily P&L even when the underlying signal is close to i.i.d. day to day, since consecutive days share most of their open tranches; a naive annualized Sharpe that doesn't account for this autocorrelation, e.g. via a Newey-West-adjusted standard error on the mean return, will overstate statistical significance.)`,
   },
+  {
+    id: "qr-backtest-20261221-stop-take-profit-same-bar-ohlc-ambiguity",
+    module: "backtest",
+    title: "A position has both a resting stop-loss and a take-profit order; a single bar's high and low cross BOTH thresholds -- which one actually filled first is unknowable from OHLC alone",
+    difficulty: "hard",
+    question: `You're backtesting a simple bracket exit: a stop-loss below entry and a take-profit above it, both resting simultaneously. On one bar, the low undercuts the stop AND the high clears the take-profit. Your vectorized backtest needs to resolve to exactly one outcome for that bar. What's the actual problem here, and how do people commonly handle it?`,
+    thinking: `The core issue is that daily (or most intrabar) OHLC data doesn't tell you the PATH price took within the bar -- you know the extremes were touched, but not their order. If the low came first, the stop fired and the position is gone before the take-profit level was ever reached; if the high came first, the opposite is true. A vectorized backtest working only off open/high/low/close literally cannot know which happened, so any resolution rule is an ASSUMPTION, not something derived from the data. Common conventions: always assume the worse outcome (stop fills first) as a conservative bias, or fall back to intrabar (minute or tick) data for exactly those ambiguous bars to resolve with ground truth instead of a rule. Whichever you pick, it's a real modeling choice that moves your reported performance, not an implementation detail to wave away.`,
+    answer: `Daily OHLC only tells you the bar's extremes, not the path between them, so when both the stop and the take-profit are touched in the same bar, you cannot derive which filled first from that data -- any resolution is an explicit assumption. The common conservative convention is to assume the stop fills first (the worse outcome), or fall back to intrabar data for exactly those ambiguous bars if you need ground truth. Pick one, document it, and treat it as a real lever on reported performance, not a rounding error.`,
+    python: `import pandas as pd
+
+bars = pd.DataFrame({
+    "open": [100.0, 100.0, 100.0],
+    "high": [103.0, 101.5, 99.5],
+    "low": [97.0, 99.8, 95.0],
+})
+
+entry = 100.0
+stop_price = 97.5
+take_profit_price = 102.0
+
+hit_stop = bars["low"] <= stop_price
+hit_tp = bars["high"] >= take_profit_price
+ambiguous = hit_stop & hit_tp  # both touched in the SAME bar -- path unknown
+
+print(ambiguous.tolist())  # [True, False, False] -- only bar 0 is ambiguous
+
+# conservative convention: when ambiguous, assume the stop fired first
+# (the worse outcome) rather than silently picking take-profit by code order
+fill_price = pd.Series(index=bars.index, dtype=float)
+fill_price[hit_tp & ~ambiguous] = take_profit_price
+fill_price[hit_stop] = stop_price  # applied last so it wins any ambiguous case
+print(fill_price.tolist())  # [97.5, nan, 97.5] -- bar 1 touched neither, stays open
+
+# always report how often this assumption actually gets invoked
+print("ambiguous bar rate:", ambiguous.mean())`,
+    trap: `Silently defaulting to "whichever condition comes first in the code" (e.g. always checking the take-profit branch before the stop branch in an if/elif chain). That's not a considered risk convention, it's an arbitrary artifact of code order that happens to always pick the more favorable outcome, quietly inflating backtested performance on every ambiguous bar.`,
+    followUp: `How would you even measure how often this ambiguity matters for your strategy? Flag every bar where both the stop and take-profit were touched, and report that count or frequency alongside your headline performance numbers -- a strategy where this is rare (a few bars a year) deserves a very different confidence level than one where it happens weekly.`,
+  },
 ];

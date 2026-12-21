@@ -4569,4 +4569,43 @@ print("shrunk weight range:", w_shrunk.min(), w_shrunk.max())            # order
     trap: `Treating "it ran without an exception" as evidence the covariance matrix and resulting weights are trustworthy. A silent numerical near-failure is more dangerous than a crash precisely because nothing flags it -- always check the condition number (np.linalg.cond) of a covariance matrix before trusting weights solved from it, especially whenever N is anywhere close to T.`,
     followUp: `How do you pick the shrinkage intensity -- is 0.3 just a guess? (In production you don't hand-pick it; Ledoit-Wolf shrinkage derives the asymptotically optimal shrinkage intensity analytically from the data itself by minimizing expected estimation error against the true unknown covariance, and is implemented directly in sklearn.covariance.LedoitWolf rather than tuned by eye.)`,
   },
+  {
+    id: "qr-portfolio-20261221-correlation-regime-dynamic-gross-scaling",
+    module: "portfolio",
+    title: "Scaling a long-short book's gross exposure down when realized long-short correlation spikes, instead of relying on a static gross cap alone",
+    difficulty: "hard",
+    question: `Your long-short book runs a fixed 200% gross cap. In a risk-off regime, your longs and shorts start moving together (correlation that's normally near zero spikes toward 0.6), which means the book's REALIZED risk is much higher than the same gross exposure implied in calm markets, even though gross notional never changed. How do you build a control for this into the sizing logic, not just monitor it after the fact?`,
+    thinking: `The key insight: gross exposure alone says nothing about realized risk once you account for correlation between the long and short sleeves -- portfolio variance is w' Sigma w, and Sigma's off-diagonal correlation term is exactly what a flat gross cap ignores. When long-short correlation rises, w' Sigma w rises for the SAME weights w, so a static gross cap under-constrains risk precisely when it matters most -- crisis correlation spikes. The fix is to make the gross cap itself a function of a rolling estimate of realized long-short correlation (or, more directly, the live covariance matrix's implied portfolio vol): scale gross notional down as that correlation estimate rises, targeting a roughly constant ex-ante portfolio vol rather than a constant gross number. It's the same logic as asset-level vol targeting, just applied to the correlation structure between the two sleeves instead of each asset's own volatility.`,
+    answer: `A fixed gross cap controls notional, not risk -- portfolio variance is w' Sigma w, and a spike in long-short correlation raises that quadratic form for the exact same weights, so the same 200% gross can mean very different realized risk depending on the regime. Scale the gross cap inversely with a rolling estimate of realized long-short correlation, or more directly target a constant ex-ante portfolio vol from the live covariance matrix and let gross notional float to hit it, rather than holding gross fixed and only noticing the risk spike after it's already happened.`,
+    python: `import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+n = 500
+
+# simulate a regime shift: longs/shorts are near-uncorrelated for the first
+# half, then co-move strongly in the back half (a stress regime)
+long_ret = rng.normal(0, 0.01, n)
+shock = rng.normal(0, 0.01, n)
+corr_regime = np.where(np.arange(n) < n // 2, 0.0, 0.6)
+short_ret = corr_regime * long_ret + np.sqrt(1 - corr_regime**2) * shock
+
+returns = pd.DataFrame({"long": long_ret, "short": short_ret})
+
+# rolling realized long-short correlation, the regime signal
+roll_corr = returns["long"].rolling(60).corr(returns["short"])
+
+TARGET_GROSS = 2.0  # 200% gross in the calm baseline
+BASE_CORR = 0.0      # the correlation assumption the base cap was set for
+
+# scale gross down as realized correlation rises above the baseline
+# assumption; clip to avoid an unbounded scale when correlation swings low
+scale = (1 - roll_corr.fillna(BASE_CORR)).clip(lower=0.3, upper=1.0)
+dynamic_gross = TARGET_GROSS * scale
+
+print(round(dynamic_gross.iloc[100], 2))  # near 2.0, calm regime
+print(round(dynamic_gross.iloc[450], 2))  # scaled down, stressed regime`,
+    trap: `Estimating the correlation regime shift with too short a lookback window reacts to noise and whipsaws gross exposure constantly; too long a window reacts to the regime change weeks after it would have mattered. There's a genuine bias-variance tradeoff in the lookback choice itself, not just a "pick a sensible number" decision.`,
+    followUp: `What if longs and shorts are roughly balanced in dollar terms but the correlation spike looks asymmetric -- shorts seem to co-move with longs much more than longs co-move with shorts? Correlation is symmetric by construction, so that framing actually describes a BETA asymmetry (one sleeve's moves explaining more of the other's variance), which needs a regression-based check, not a correlation-based one.`,
+  },
 ];
