@@ -4818,4 +4818,40 @@ print(round(ci.low, 3), round(ci.high, 3))`,
     trap: `Running a two-sided test when you actually had a directional prior going in (you expected the strategy to win more than it loses, not just "differ from 50% in either direction") -- that understates significance by roughly half relative to the one-sided alternative you actually meant to test.`,
     followUp: `What's the exact 95% confidence interval for the true win rate, not just the point estimate of 72%? Use the Clopper-Pearson (exact) interval rather than the Wald interval built from the normal approximation, for the same small-sample reason -- scipy's binomtest exposes it directly via proportion_ci().`,
   },
+  {
+    id: "qr-stats-20261222-split-conformal-prediction-interval-return-forecast",
+    module: "stats",
+    title: "Split conformal prediction: wrapping a point forecast in a calibrated interval without assuming your residuals are normal",
+    difficulty: "hard",
+    question: `Your return-forecasting model spits out a single predicted number per stock-day. Risk wants a prediction interval around it, not just a point estimate, but your residuals are visibly fat-tailed and you don't trust a normal-distribution-based interval. What's a distribution-free way to build one with a guaranteed coverage rate?`,
+    thinking: `The classical approach -- fit the model, assume residuals are normal, build an interval as the forecast plus or minus some z-score times the residual standard deviation -- silently bakes in a normality assumption your own data just told you is false. Split conformal prediction sidesteps that entirely: hold out a calibration set the model never trained on, compute each calibration point's absolute residual (how wrong the point forecast was), and take the appropriate quantile of THOSE residuals directly as your interval half-width, with no distributional assumption at all. The guarantee is genuinely distribution-free -- under only the assumption that calibration and test points are exchangeable with the training data, the resulting interval covers the true value at your target rate in expectation, regardless of whether residuals are normal, skewed, or fat-tailed. The cost is a wider interval than a possibly-wrong normal assumption would have given you, plus a held-out calibration split you're not using to fit the model.`,
+    answer: `Hold out a calibration set the model never trained on, compute the absolute residual (forecast minus actual) for each calibration point, and take the (1-alpha) quantile of those residuals as your interval's half-width around any new point forecast. Unlike a normal-based interval, this needs no distributional assumption -- only that calibration and test data are exchangeable with training data -- so it stays valid under the fat tails a return-forecasting residual actually has, at the cost of a wider interval and a held-out split you can't use for fitting.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+
+# fat-tailed residuals: a t-distribution, not normal -- the whole point
+n_calib = 2000
+residuals = rng.standard_t(df=3, size=n_calib) * 0.01  # abs forecast error scale
+
+alpha = 0.10  # target 90% coverage
+
+# split conformal: the interval half-width is simply the right quantile
+# of ABSOLUTE calibration residuals -- no normality assumption anywhere
+abs_resid = np.abs(residuals)
+q_level = np.ceil((n_calib + 1) * (1 - alpha)) / n_calib
+half_width = np.quantile(abs_resid, min(q_level, 1.0))
+
+point_forecast = 0.003  # today's model output for one stock-day
+lower, upper = point_forecast - half_width, point_forecast + half_width
+print(round(lower, 4), round(upper, 4))
+
+# a normal-based interval would have used 1.645 * residuals.std() instead --
+# understating the half-width here since std() is dragged down relative
+# to the true fat-tailed spread that np.quantile captures directly
+normal_half_width = 1.645 * residuals.std()
+print(round(normal_half_width, 4), "vs conformal:", round(half_width, 4))`,
+    trap: `Thinking conformal prediction requires knowing or estimating the residual distribution's shape. It explicitly doesn't -- the whole appeal is that the empirical quantile of calibration residuals IS the interval width, with the coverage guarantee coming from exchangeability, not from any parametric assumption.`,
+    followUp: `What changes if the calibration set is small, say 50 points? The finite-sample correction factor (n+1)(1-alpha)/n matters a lot more -- with only 50 points you need a higher empirical quantile than alpha alone would suggest to actually hit your target coverage rate, and the realized coverage has much more sampling variance around that target.`,
+  },
 ];

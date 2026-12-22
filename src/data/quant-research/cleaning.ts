@@ -4647,4 +4647,36 @@ print(fixed.tolist())  # ['AAPL', 'BRK.A', 'BRK.B', 'MSFT', 'BF.B']`,
     trap: `Treating every dot in a ticker string as equivalent "noise" to strip. The same character encodes two completely different things depending on vendor convention, and a rule that handles one correctly (venue suffixes) will actively destroy information in the other (share classes) unless it checks against a known list instead of just splitting.`,
     followUp: `What if a venue suffix AND a share-class suffix both appear, like BRK.A.N? Parse right to left against the known venue-suffix map first (vendors append it last), strip only that known trailing suffix, and leave whatever remains -- including any share-class dot -- untouched.`,
   },
+  {
+    id: "qr-cleaning-20261222-cumulative-intraday-volume-vs-per-bar-volume",
+    module: "cleaning",
+    title: "A vendor's intraday volume field is the session's CUMULATIVE running total, not each bar's own trade volume -- and a rolling volume feature silently compounds the mistake",
+    difficulty: "core",
+    question: `You're building a 5-minute-bar volume feature from an intraday feed. Each row has a volume column, and you compute rolling_volume = df["volume"].rolling(6).sum() for a 30-minute trailing total. Your numbers come out enormous -- tens of times too large by midday, and the error gets worse as the session goes on. What's actually in that column, and how do you fix the feature?`,
+    thinking: `When a feature that should be a modest rolling sum of bar volumes instead grows through the session in a way that compounds rather than staying roughly flat, that's the signature of a cumulative counter being treated as a per-period delta. Some vendors report "volume" as shares traded since the day's open through that bar's timestamp, not shares traded DURING that bar -- it only ever increases across the session. Summing six of those together with rolling().sum() adds up increasingly large running totals instead of six independent per-bar volumes, which is exactly why the error compounds worse later in the day. The fix is to groupby the session date and diff() the cumulative column first to recover each bar's own true volume, then apply the rolling sum to that -- watching for the session boundary, since the very first bar of a new day has nothing to diff against.`,
+    answer: `The column is the session's cumulative running volume, not each bar's own trade count -- it only ever increases through the day. Summing six of those with rolling().sum() adds increasingly large cumulative numbers instead of six real per-bar volumes, which is why the error grows worse by midday. Fix: groupby(date).diff() the cumulative column to recover true per-bar volume, filling the first bar of each session with its own raw value since there's nothing to diff it against, then roll the sum on that.`,
+    python: `import pandas as pd
+
+bars = pd.DataFrame({
+    "date": ["2026-03-10"] * 4,
+    "time": ["09:30", "09:35", "09:40", "09:45"],
+    "cum_volume": [1000, 2500, 3200, 5100],  # cumulative since the open
+})
+
+# wrong: summing cumulative values directly -- grows far past true traded volume
+wrong_rolling = bars["cum_volume"].rolling(2).sum()
+
+# recover true per-bar volume by differencing within each session
+per_bar = bars.groupby("date")["cum_volume"].diff()
+# the first bar of each session has nothing to diff against -- its own
+# cumulative value IS its per-bar volume, since the session just started
+per_bar = per_bar.fillna(bars["cum_volume"])
+
+correct_rolling = per_bar.rolling(2).sum()
+
+print(wrong_rolling.tolist())    # [nan, 3500.0, 5700.0, 8300.0] -- compounding cumulative noise
+print(correct_rolling.tolist())  # [nan, 2500.0, 1400.0, 2600.0] -- real per-bar totals`,
+    trap: `Assuming any column literally named "volume" means per-period volume. A cumulative counter and a per-bar count look identical in a single row -- the tell only shows up once you look at the column's trend across a session (monotonically non-decreasing) versus a real per-bar volume (noisy, can go up or down bar to bar).`,
+    followUp: `What happens at the first bar of the NEXT session if you forget to groupby(date) before diffing? The diff crosses the session boundary and computes "today's first cumulative reading minus yesterday's last cumulative reading," which can come out negative or wildly wrong depending on how the vendor resets the counter overnight.`,
+  },
 ];

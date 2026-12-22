@@ -4434,4 +4434,39 @@ print(target.reindex(ny_idx))`,
     trap: `Calling tz_localize("America/New_York") directly on the naive array (skipping the UTC step) when the values are actually UTC -- this reinterprets each UTC instant as if it were already New York wall-clock time, silently shifting every timestamp by 4-5 hours with no error raised anywhere.`,
     followUp: `What if the numpy array mixes datetime64[s] and datetime64[ns] entries from two different upstream calls? Pandas upcasts to the finer (ns) resolution on concat, and a second-resolution array loses nothing doing so -- the risk runs the other direction: truncating an already-ns array down to seconds would silently drop real sub-second data, so always upcast, never downcast, when unifying resolutions.`,
   },
+  {
+    id: "qr-calendars-20261222-mixed-naive-local-time-multi-source-merge",
+    module: "calendars",
+    title: "Merging tick data from two vendors, each saved as naive timestamps in their OWN local time zone, with no tz label anywhere in the files",
+    difficulty: "warmup",
+    question: `You get a US equities feed from vendor A whose timestamps are naive (no tz info) but are actually US/Eastern wall-clock time, and a London feed from vendor B whose timestamps are naive but are actually Europe/London wall-clock time. Before you can merge_asof them into one aligned panel, what do you have to do, and what breaks if you just concatenate the naive timestamps as-is?`,
+    thinking: `A naive pandas Timestamp carries no timezone information at all -- it's just a wall-clock reading with no idea which zone that clock is in. If you blindly concatenate vendor A's and vendor B's naive timestamps, pandas treats "14:00" from both feeds as the exact same instant, when they're actually four or five hours apart in real elapsed time depending on the date's DST status. The fix is to localize each feed to its OWN true zone first -- tz_localize("America/New_York") for A, tz_localize("Europe/London") for B -- which stamps each with its real UTC offset without changing the wall-clock numbers at all, then tz_convert both to one shared zone like UTC before any join. Only after that does a merge_asof comparison mean "these are close in real elapsed time," rather than "these happen to have similar-looking clock digits."`,
+    answer: `Naive timestamps carry no zone info, so concatenating vendor A's and vendor B's as-is makes pandas treat matching wall-clock times as simultaneous even though they're hours apart in real time. Localize each feed to its true zone first with tz_localize -- America/New_York for A, Europe/London for B -- which stamps the real UTC offset without altering the clock digits, then tz_convert both to one common zone like UTC before any merge_asof or alignment.`,
+    python: `import pandas as pd
+
+# both feeds look identical at a glance -- "14:00" -- but mean different instants
+vendor_a = pd.DataFrame(
+    {"price": [189.50]},
+    index=pd.to_datetime(["2026-03-10 14:00:00"]),  # naive, actually US/Eastern
+)
+vendor_b = pd.DataFrame(
+    {"price": [72.10]},
+    index=pd.to_datetime(["2026-03-10 14:00:00"]),  # naive, actually Europe/London
+)
+
+# localize each to ITS OWN real zone -- stamps the true UTC offset,
+# doesn't shift the wall-clock numbers at all
+a_aware = vendor_a.tz_localize("America/New_York")
+b_aware = vendor_b.tz_localize("Europe/London")
+
+# now convert both to one shared zone before comparing or merging
+a_utc = a_aware.tz_convert("UTC")
+b_utc = b_aware.tz_convert("UTC")
+
+print(a_utc.index[0], b_utc.index[0])
+# 2026-03-10 18:00:00+00:00   2026-03-10 14:00:00+00:00
+# four hours apart in real time -- exactly what "14:00 == 14:00" hid`,
+    trap: `Assuming two naive timestamps that print identically are simultaneous. Pandas has no way to know otherwise -- merge_asof will happily match them as a near-exact pair, silently fabricating a same-instant relationship between prints that were actually hours apart.`,
+    followUp: `What if one vendor's naive timestamps are already UTC rather than local wall-clock time? Then you'd tz_localize straight to "UTC" instead of to a local zone -- the bug being guarded against is the same either way: never assume naive timestamps are directly comparable across sources without knowing, and confirming, what zone each one is actually in.`,
+  },
 ];

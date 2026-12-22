@@ -4593,4 +4593,40 @@ print(round(total_return, 4))   # 0.0020 -- the small positive return the PM not
     trap: `Attributing the whole month's positive return to "the signal worked" without decomposing it. If it was actually carry-driven, that return is sensitive to prevailing short-rebate and borrow-fee levels -- which move with the broader rate environment -- not to the quality of the long and short picks, and will behave completely differently once rates change.`,
     followUp: `How would a persistently hard-to-borrow short name change this decomposition? Its borrow fee can exceed the short rebate entirely, turning that position's carry NEGATIVE even while the book stays dollar-neutral overall -- so carry should really be computed per position and summed, not estimated as one blended book-level rate, especially when a handful of names are expensive to borrow.`,
   },
+  {
+    id: "qr-analytics-20261222-sleeve-level-treynor-mazuy-market-timing-decomposition",
+    module: "analytics",
+    title: "A whole-book Treynor-Mazuy market-timing test shows significant timing skill -- but it's entirely one sleeve, and testing the aggregate hides that",
+    difficulty: "core",
+    question: `You run a Treynor-Mazuy regression (excess return regressed on market excess return plus market excess return squared) on your fund's combined daily returns and get a significant positive coefficient on the squared term, suggesting real market-timing skill. The fund has three sleeves run by different PMs. How would you find out if that timing signal is real and broad, or just one sleeve, and why does testing only the aggregate risk missing that?`,
+    thinking: `A whole-book regression averages away any heterogeneity across sleeves -- a coefficient that's significantly positive in aggregate is equally consistent with every sleeve timing the market a little, or one sleeve timing it a lot while the other two contribute pure noise around zero, and the aggregate test alone can't distinguish them. The fix is mechanical: rerun the identical Treynor-Mazuy regression separately on each sleeve's own daily return series, holding everything else -- the market series, the time window -- fixed, and compare the three coefficients and their own significance. If only one sleeve's coefficient is significant and the other two are statistically indistinguishable from zero, the fund-level finding is really a statement about that one PM, not about the firm's aggregate process, which matters enormously for capital allocation and for whether the "skill" is likely to persist if that PM leaves or the sleeve gets resized.`,
+    answer: `Rerun the same Treynor-Mazuy regression separately on each sleeve's own return series against the same market factor and window, then compare the three coefficients and their individual significance. If the timing coefficient is significant in only one sleeve, the aggregate finding is really describing that one PM's process, not a firm-wide skill -- a distinction that matters directly for capital allocation and for how much the result should be expected to persist.`,
+    python: `import numpy as np
+import statsmodels.api as sm
+
+rng = np.random.default_rng(0)
+n = 500
+mkt_excess = rng.normal(0.0003, 0.01, n)
+
+# sleeve A genuinely times the market (its exposure to the squared term is
+# real); sleeves B and C are pure noise around a flat beta -- no real timing
+sleeve_a = 0.5 * mkt_excess + 3.0 * mkt_excess**2 + rng.normal(0, 0.005, n)
+sleeve_b = 0.4 * mkt_excess + rng.normal(0, 0.006, n)
+sleeve_c = 0.3 * mkt_excess + rng.normal(0, 0.006, n)
+fund = (sleeve_a + sleeve_b + sleeve_c) / 3
+
+def treynor_mazuy(sleeve_returns, mkt):
+    x = sm.add_constant(np.column_stack([mkt, mkt**2]))
+    model = sm.OLS(sleeve_returns, x).fit()
+    return model.params[2], model.pvalues[2]  # squared-term coef, p-value
+
+for name, series in [("fund", fund), ("sleeve_a", sleeve_a),
+                      ("sleeve_b", sleeve_b), ("sleeve_c", sleeve_c)]:
+    coef, pval = treynor_mazuy(series, mkt_excess)
+    print(name, "timing coef:", round(coef, 3), "p-value:", round(pval, 4))
+# the fund-level coefficient looks significant, but only sleeve_a's does --
+# averaging hid that it's a one-PM effect, not a firm-wide one`,
+    trap: `Concluding from a significant whole-book coefficient that "the firm's process times the market well." Averaging three sleeves together can manufacture an aggregate signal that's entirely attributable to one PM's genuine skill, with the other two contributing nothing but noise that happened not to cancel it out.`,
+    followUp: `What if two sleeves show modest, individually-insignificant positive coefficients that nonetheless add up to the fund-level significance, with no single sleeve dominating? That's a genuinely different and more reassuring finding than one sleeve driving everything -- broad, if individually weak, timing ability is more likely to persist through a single PM's departure than a result concentrated in one book.`,
+  },
 ];

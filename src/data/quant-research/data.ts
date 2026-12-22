@@ -4687,4 +4687,31 @@ for i, cols in enumerate(col_sets):
     trap: `Assuming pd.concat raises on mismatched columns the way a strict schema check would -- it never does. A column-name typo in one vendor's feed produces a near-duplicate column under outer join (two columns that should have been one, each half-full of NaN) rather than an error, and the same typo under inner join just silently vanishes along with the "real" column it should have matched.`,
     followUp: `What if you want the outer union but also want to be alerted the moment a frame contributes a column no other frame has (catching exactly that typo case)? Compute the symmetric difference of column sets across all frames and raise before concatenating, rather than trusting concat's join behavior to surface the mismatch for you.`,
   },
+  {
+    id: "qr-data-20261222-interpolate-time-vs-linear-irregular-index",
+    module: "data",
+    title: "DataFrame.interpolate(method=\"time\") vs the default \"linear\" on an irregularly-spaced index",
+    difficulty: "core",
+    question: `You've got a daily price series with a few random gap days missing -- not NaN rows, the rows just don't exist, so some gaps between surviving rows are 1 day and others are 4 or 5 days. You want to fill the missing values smoothly without reindexing onto a full calendar first. What's wrong with just calling interpolate() with its default settings, and what should you pass instead?`,
+    thinking: `The default interpolate() method is "linear", which fills by ROW POSITION, not by elapsed time -- it has no idea some gaps between your surviving rows span 1 day and others span 5. That's harmless if every gap happens to be the same length, but the moment gap lengths vary, a value sitting one row from each of its neighbors gets split exactly in half regardless of whether those neighbors are actually 2 days apart or 10. method="time" instead reads the DatetimeIndex's real timestamps and weights the fill by actual elapsed time between known points, so a point much closer in time to one neighbor lands much closer to that neighbor's value. Reach for method="time" any time your DatetimeIndex isn't guaranteed uniformly spaced -- which a reindexed-then-gapped real-world panel almost never is.`,
+    answer: `interpolate()'s default method="linear" fills by row position, implicitly assuming every row sits equally spaced in time -- wrong once gaps between surviving rows vary in length. method="time" instead uses the DatetimeIndex's actual spacing, so a point sitting much closer in time to one known neighbor gets weighted toward that neighbor's value instead of split evenly by row count. Use method="time" whenever the index isn't guaranteed uniform.`,
+    python: `import pandas as pd
+
+# irregular DatetimeIndex -- gaps aren't uniform: 1 day, then 4 days, then 1 day
+idx = pd.to_datetime(["2026-01-01", "2026-01-02", "2026-01-06", "2026-01-07"])
+prices = pd.Series([100.0, 102.0, None, 110.0], index=idx)
+
+# default: fills by ROW POSITION -- Jan 6 sits "halfway" between its two
+# known neighbors purely because it's one row from each, ignoring that
+# Jan 2 -> Jan 6 is actually 4 days while Jan 6 -> Jan 7 is only 1 day
+linear_fill = prices.interpolate(method="linear")
+print(linear_fill.loc["2026-01-06"])  # 106.0 -- splits evenly by row count
+
+# method="time" uses the index's real spacing: Jan 6 is 4/5 of the way
+# from Jan 2 to Jan 7 in elapsed days, so it lands much closer to 110
+time_fill = prices.interpolate(method="time")
+print(time_fill.loc["2026-01-06"])  # 108.4 -- weighted by actual elapsed days`,
+    trap: `Using default linear interpolation on a series with uneven gaps quietly computes the wrong fill values -- no error, just numbers that would be correct if every gap were the same length, which they aren't.`,
+    followUp: `What if you first reindex onto a perfectly uniform calendar (freq="D", no further gaps) before interpolating? Then linear and time give identical results, since equal row spacing IS equal time spacing on a uniform grid -- the distinction only bites once gap lengths genuinely vary.`,
+  },
 ];

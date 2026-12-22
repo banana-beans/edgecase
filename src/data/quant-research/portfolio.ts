@@ -4608,4 +4608,42 @@ print(round(dynamic_gross.iloc[450], 2))  # scaled down, stressed regime`,
     trap: `Estimating the correlation regime shift with too short a lookback window reacts to noise and whipsaws gross exposure constantly; too long a window reacts to the regime change weeks after it would have mattered. There's a genuine bias-variance tradeoff in the lookback choice itself, not just a "pick a sensible number" decision.`,
     followUp: `What if longs and shorts are roughly balanced in dollar terms but the correlation spike looks asymmetric -- shorts seem to co-move with longs much more than longs co-move with shorts? Correlation is symmetric by construction, so that framing actually describes a BETA asymmetry (one sleeve's moves explaining more of the other's variance), which needs a regression-based check, not a correlation-based one.`,
   },
+  {
+    id: "qr-portfolio-20261222-entropy-pooling-view-blending-alternative-black-litterman",
+    module: "portfolio",
+    title: "Entropy pooling: blending subjective views into a return distribution without Black-Litterman's normal-and-linear assumptions",
+    difficulty: "core",
+    question: `Black-Litterman blends your views with a prior to get posterior expected returns, but it assumes both the prior and your views fit into a normal, linear framework. What if your view is something Black-Litterman can't naturally express, like "I think there's a 30% chance of a 10%+ drawdown in the next month," and how would you blend that into your portfolio construction instead?`,
+    thinking: `Black-Litterman's whole machinery -- the prior covariance matrix, the view-uncertainty matrix, the closed-form posterior -- depends on views being expressed as linear combinations of asset returns with a normally-distributed uncertainty around them. A view about tail probability or an asymmetric scenario just doesn't fit that shape, no matter how you try to force it in. Entropy pooling takes a different approach: start with a prior set of return SCENARIOS, each initially given equal probability weight, then find new probability weights on those SAME scenarios that are closest, in relative-entropy terms, to the prior weights while still satisfying your views as constraints -- "the probability-weighted chance of a 10%+ drawdown equals 30%" becomes a straightforward linear constraint on scenario PROBABILITIES, not on returns themselves, so it can encode views no normal-linear framework can touch. The posterior is a reweighted empirical distribution, not a new mean and covariance.`,
+    answer: `Entropy pooling starts from a prior set of return scenarios with equal weights, then finds new probability weights on those SAME scenarios that are as close as possible, by relative entropy, to the prior while satisfying your views as constraints on scenario probabilities. A tail-probability view like "30% chance of a 10%+ drawdown" becomes a straightforward linear constraint on the reweighted probabilities, something Black-Litterman's normal-linear machinery has no way to express. The output is a reweighted empirical distribution, not a new closed-form mean and covariance.`,
+    python: `import numpy as np
+from scipy.optimize import minimize
+
+rng = np.random.default_rng(0)
+scenarios = rng.standard_t(df=4, size=500) * 0.02  # simulated monthly returns
+prior_weights = np.full(scenarios.shape, 1 / len(scenarios))  # equal-weight prior
+
+# view: probability of a 10%+ drawdown should be 30%, not whatever the
+# equal-weight prior happens to imply
+is_tail_event = (scenarios <= -0.10).astype(float)
+
+def kl_divergence(w):
+    # relative entropy to the prior -- the thing entropy pooling minimizes
+    return np.sum(w * np.log(w / prior_weights))
+
+constraints = [
+    {"type": "eq", "fun": lambda w: w.sum() - 1},                  # weights sum to 1
+    {"type": "eq", "fun": lambda w: w @ is_tail_event - 0.30},     # the view itself
+]
+bounds = [(1e-10, 1) for _ in scenarios]
+
+result = minimize(kl_divergence, prior_weights, constraints=constraints,
+                   bounds=bounds, method="SLSQP")
+posterior_weights = result.x
+
+print("prior tail prob:", prior_weights @ is_tail_event)
+print("posterior tail prob:", posterior_weights @ is_tail_event)  # ~0.30 by construction`,
+    trap: `Trying to force a tail or asymmetric view into Black-Litterman's view-uncertainty matrix by picking some ad hoc linear proxy for it. That isn't blending the actual view -- it's blending a different, easier-to-express view that happens to correlate with what you meant, with no guarantee the posterior actually reflects your real belief.`,
+    followUp: `What happens to the ENTIRE return distribution's other moments, not just the one you constrained, after entropy pooling reweights it? They shift too, in whatever way minimizes the KL divergence subject to your constraint -- entropy pooling doesn't touch only the piece you specified, it finds the single closest full distribution satisfying it, so always check what else moved before trusting the output.`,
+  },
 ];

@@ -4593,4 +4593,35 @@ print("ambiguous bar rate:", ambiguous.mean())`,
     trap: `Silently defaulting to "whichever condition comes first in the code" (e.g. always checking the take-profit branch before the stop branch in an if/elif chain). That's not a considered risk convention, it's an arbitrary artifact of code order that happens to always pick the more favorable outcome, quietly inflating backtested performance on every ambiguous bar.`,
     followUp: `How would you even measure how often this ambiguity matters for your strategy? Flag every bar where both the stop and take-profit were touched, and report that count or frequency alongside your headline performance numbers -- a strategy where this is rare (a few bars a year) deserves a very different confidence level than one where it happens weekly.`,
   },
+  {
+    id: "qr-backtest-20261222-latency-race-colocation-same-bar-fill-assumption",
+    module: "backtest",
+    title: "A vectorized backtest fills your order the instant its own signal bar closes -- but a strategy whose edge depends on being FIRST assumes a latency race it never actually modeled",
+    difficulty: "warmup",
+    question: `Your signal fires on the same bar where a price-triggering event happens, say a quote crossing some threshold, and your vectorized backtest fills the trade at that same bar's price. Live, that trade only gets filled if you beat every other participant reacting to the same event to the front of the order book. What's the backtest missing, and how would you sanity-check whether it matters for your strategy?`,
+    thinking: `A vectorized backtest operates on bars, with no notion of who else was also reacting to the same triggering event or how fast they got there -- it silently assumes you're the only participant racing for that fill, or equivalently that you always win the race. For a strategy whose whole edge is reacting faster than everyone else to public information, that's not a minor approximation, it's assuming away the entire competitive mechanism the strategy depends on. The honest sanity check is to ask how much the backtest's P&L would survive if every assumed fill were delayed by your actual achievable reaction latency relative to competitors -- if the edge evaporates under even a modest, realistic delay, the backtest was measuring an uncontested race you were never actually guaranteed to win, not a real exploitable edge.`,
+    answer: `The backtest has no concept of other participants racing for the same fill -- it implicitly assumes you always win the race to react to the triggering event, which is exactly the thing a latency-sensitive strategy's edge depends on. Sanity-check by re-running with your fills deliberately delayed by your actual achievable reaction latency relative to competitors; if the P&L collapses under a modest, realistic delay, the backtest was measuring an uncontested race, not a tradeable edge.`,
+    python: `import pandas as pd
+
+bars = pd.DataFrame({
+    "signal": [0, 1, 0, 1, 0],       # fires when the triggering event happens
+    "price_now": [100.0, 100.5, 100.3, 101.0, 100.8],
+    "price_1_tick_later": [100.0, 100.7, 100.3, 101.4, 100.8],  # slower fill
+})
+
+# original assumption: fill at the SAME bar the signal fired, implicitly
+# assuming you were first to react -- an uncontested race
+pnl_instant = (bars["signal"] * bars["price_now"].diff().shift(-1)).sum()
+
+# stress test: what if every fill actually arrives one tick later, the
+# way it would for a participant who didn't win the latency race?
+pnl_delayed = (bars["signal"] * bars["price_1_tick_later"].diff().shift(-1)).sum()
+
+print("instant-fill P&L:", pnl_instant)
+print("one-tick-late P&L:", pnl_delayed)
+# if pnl_delayed is sharply worse, the edge was mostly about winning
+# a race the backtest never modeled losing`,
+    trap: `Treating "the backtest's fill price matches the live exchange's print at that timestamp" as proof the fill is realistic. Price accuracy and race-outcome accuracy are different things -- the backtest can have the exactly correct price for that instant while still assuming an unrealistic guarantee that you were the one who got there first.`,
+    followUp: `How would you estimate your actual achievable reaction latency to plug into that stress test? Measure wire-to-decision-to-order latency on your real infrastructure under load, not a quiet benchmark -- and compare it against what's publicly known or estimable about competing participants' colocation setups for the same venue.`,
+  },
 ];
