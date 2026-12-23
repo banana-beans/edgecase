@@ -4646,4 +4646,39 @@ print("posterior tail prob:", posterior_weights @ is_tail_event)  # ~0.30 by con
     trap: `Trying to force a tail or asymmetric view into Black-Litterman's view-uncertainty matrix by picking some ad hoc linear proxy for it. That isn't blending the actual view -- it's blending a different, easier-to-express view that happens to correlate with what you meant, with no guarantee the posterior actually reflects your real belief.`,
     followUp: `What happens to the ENTIRE return distribution's other moments, not just the one you constrained, after entropy pooling reweights it? They shift too, in whatever way minimizes the KL divergence subject to your constraint -- entropy pooling doesn't touch only the piece you specified, it finds the single closest full distribution satisfying it, so always check what else moved before trusting the output.`,
   },
+  {
+    id: "qr-portfolio-20261223-dollar-cap-shrinking-share-cap-as-price-rises",
+    module: "portfolio",
+    title: "A flat dollar position cap silently becomes a shrinking SHARE cap as a winning position's price rises, forcing partial profit-taking the signal never asked for",
+    difficulty: "core",
+    question: `Your optimizer enforces a flat 10 million dollar cap per name. A position you bought at 50 dollars a share, already sitting right at the cap, has since run to 150 dollars a share -- tripling in price with zero change in your signal's conviction. What happens to this position mechanically at the next rebalance, and is that actually a problem?`,
+    thinking: `Separate what the constraint fixes from what it lets float: a dollar cap fixes the dollar ceiling and lets share count be whatever satisfies it. As price triples, the maximum share count the cap allows drops to a third of what it was -- if you were already sitting at the cap before the price moved, you're now ABOVE it in dollar terms purely from price appreciation, and the next rebalance will trim shares to bring you back under the ceiling, regardless of whether your signal still loves this name exactly as much as it did at 50 dollars. That's a forced sell driven entirely by price action, not conviction, and it's easy to miss because it looks identical in the trade blotter to a normal signal-driven trim. Whether this is actually a problem depends on what the cap was FOR: if it's a genuine concentration or risk limit, trimming winners like this is exactly the intended behavior, not a bug; if it was only meant as a rough operational ceiling, it's silently capping your winners' upside for a reason that has nothing to do with risk.`,
+    answer: `A flat dollar cap is really a cap on dollar EXPOSURE, which implies a shrinking allowable share count as price rises -- if the position was already near the cap, pure price appreciation alone forces a trim at the next rebalance with zero change in conviction. Whether that's correct depends on the cap's purpose: a genuine concentration or risk limit should trim winners exactly like this, but a cap meant only as an operational ceiling quietly cuts off upside for a reason unrelated to risk.`,
+    python: `import pandas as pd
+
+cap_dollars = 10_000_000
+
+position = pd.DataFrame({
+    "when": ["entry", "today"],
+    "price": [50.0, 150.0],
+    "shares": [200_000, 200_000],  # unchanged -- signal conviction never moved
+})
+position["notional"] = position["price"] * position["shares"]
+print(position[["when", "notional"]])
+#    when     notional
+#   entry  10,000,000.0  -- exactly at the cap when bought
+#   today  30,000,000.0  -- same shares, price tripled, now 3x over the cap
+
+# the cap forces a trim to the MAX SHARE COUNT the dollar ceiling allows
+# at today's price -- a share count that shrinks purely because price rose
+max_shares_today = cap_dollars / position["price"].iloc[-1]
+print(max_shares_today)
+# 66,666.67 -- down from 200,000 shares, with no change in conviction
+
+shares_to_sell = position["shares"].iloc[-1] - max_shares_today
+print(shares_to_sell)
+# 133,333.33 shares forced out purely by price appreciation`,
+    trap: `Reading a forced trim like this in the trade blotter as "the optimizer took profit on a winner." It looks identical to a genuine signal-driven trim, but the trigger was entirely the price cap's mechanics, and conflating the two hides whether your risk limits are quietly overriding your alpha.`,
+    followUp: `What's the usual fix if you want a concentration limit that scales naturally with price instead of mechanically fighting every winner? Express the cap as a percent of total book NAV (or of ADV) rather than a flat dollar figure -- it still caps concentration, but the ceiling itself moves with the book's own size and the name's own liquidity instead of silently tightening in share terms every time a position goes right.`,
+  },
 ];

@@ -4469,4 +4469,38 @@ print(a_utc.index[0], b_utc.index[0])
     trap: `Assuming two naive timestamps that print identically are simultaneous. Pandas has no way to know otherwise -- merge_asof will happily match them as a near-exact pair, silently fabricating a same-instant relationship between prints that were actually hours apart.`,
     followUp: `What if one vendor's naive timestamps are already UTC rather than local wall-clock time? Then you'd tz_localize straight to "UTC" instead of to a local zone -- the bug being guarded against is the same either way: never assume naive timestamps are directly comparable across sources without knowing, and confirming, what zone each one is actually in.`,
   },
+  {
+    id: "qr-calendars-20261223-options-expiration-saturday-vs-last-trading-day",
+    module: "calendars",
+    title: "Standard US equity options: the OCC's official 'expiration date' field is the Saturday after the third Friday, but the actual last trading day is the Friday itself",
+    difficulty: "warmup",
+    question: `You're building a days-to-expiry feature for a vectorized options backtest, pulling "expiration_date" straight from a vendor feed. During expiration week, your trading-days-to-expiry count comes out one day higher than it should. The vendor's field itself is correct and matches the OCC's own records. What's going on?`,
+    thinking: `Think about what the OCC's "expiration date" field actually encodes versus what you need. Standard listed US equity options settle administratively on the SATURDAY following the third Friday of the month -- a historical artifact from when the OCC needed a non-trading day set aside to process exercise and assignment paperwork. No trading happens on that Saturday at all; the LAST TRADING DAY, the one that actually matters for any price-based or trading-day-count feature, is the third Friday itself. A vendor reporting the OCC's literal administrative definition isn't wrong, it's just answering a different question than the one your feature needs. Subtracting a trading-day index from the Saturday field overcounts by exactly one trading day during expiration week, because you're measuring distance to a day the market was never open on in the first place.`,
+    answer: `The OCC's formal "expiration date" is the Saturday after the third Friday, reserved purely for exercise/assignment processing -- no trading happens on it. The actual last trading day is the third Friday itself. Any trading-day-count or price-based feature should be built from the last trading day derived off your real trading calendar, never from the vendor's literal administrative expiration field, which answers a different, OCC-specific question.`,
+    python: `import pandas as pd
+from pandas.tseries.offsets import WeekOfMonth
+
+month = pd.Timestamp("2026-12-01")
+
+# third Friday of the month -- the actual LAST TRADING DAY for
+# standard monthly equity options
+third_friday = month + WeekOfMonth(week=2, weekday=4)
+print(third_friday.date())
+# 2026-12-18
+
+# the OCC's official "expiration date" is the next day, a Saturday --
+# no trading happens on it, it exists purely for settlement processing
+occ_expiration = third_friday + pd.Timedelta(days=1)
+print(occ_expiration.date())
+# 2026-12-19
+
+# trading-days-to-expiry must be measured against the Friday, not the
+# vendor's raw "expiration_date" Saturday field
+trading_days = pd.bdate_range(pd.Timestamp("2026-12-15"), third_friday)
+print(len(trading_days) - 1)
+# 3 -- Tue, Wed, Thu, Fri remain; counting to the Saturday field
+# instead would silently claim one extra day still exists`,
+    trap: `Feeding the OCC's Saturday field directly into a trading-day count or trading-calendar lookup. It's not a trading day at all, so the count comes out one day off from the Friday you actually meant, and nothing about the mistake looks obviously wrong since the Saturday field itself is a real, correctly-reported value.`,
+    followUp: `What about monthly contracts rescheduled off the third Friday because it happened to be a market holiday (rare, but it happens)? The Saturday-after convention still applies relative to whatever the REALIZED last trading day becomes, not to a fixed "third Friday of month" formula -- so you still have to derive the last trading day from the actual calendar rather than hardcode the usual rule.`,
+  },
 ];

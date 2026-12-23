@@ -4624,4 +4624,35 @@ print("one-tick-late P&L:", pnl_delayed)
     trap: `Treating "the backtest's fill price matches the live exchange's print at that timestamp" as proof the fill is realistic. Price accuracy and race-outcome accuracy are different things -- the backtest can have the exactly correct price for that instant while still assuming an unrealistic guarantee that you were the one who got there first.`,
     followUp: `How would you estimate your actual achievable reaction latency to plug into that stress test? Measure wire-to-decision-to-order latency on your real infrastructure under load, not a quiet benchmark -- and compare it against what's publicly known or estimable about competing participants' colocation setups for the same venue.`,
   },
+  {
+    id: "qr-backtest-20261223-pairs-trade-dollar-equal-entry-drift-exit",
+    module: "backtest",
+    title: "A pairs trade sized dollar-equal at ENTRY drifts away from dollar-equal by EXIT purely from differential price drift, leaving residual directional exposure inside a 'market-neutral' return",
+    difficulty: "core",
+    question: `Your pairs-trade backtest sizes the long leg and short leg to be exactly dollar-equal at entry -- say, 1 million dollars long stock A, 1 million dollars short stock B. The trade is held for 10 days before exit, with no rebalancing in between. Your P&L calculation treats the entire holding period as market-neutral, since the trade started dollar-neutral. Is that actually true for all 10 days?`,
+    thinking: `Think about what "dollar-neutral" actually requires: equal dollar notional on both legs at EVERY point the position is open, not just at the moment you opened it. The two legs almost certainly don't move by the same percentage every day, so by day 10, if the long leg outperformed, it's worth MORE dollars than the short leg -- and that gap is a real, nonzero net dollar exposure to whatever common market factor the two names share, sitting inside a trade your code is still labeling "market-neutral" the whole time. It's a small effect per pair per day, but it's systematic, not random noise: in a trending environment it biases the whole book toward a persistent net long or net short tilt that accumulates across every open pair, and it only shows up if you actually track daily dollar exposure per leg rather than trusting the entry-day sizing label for the entire holding period.`,
+    answer: `Dollar-neutral at entry only guarantees neutrality at that one instant. Unless the legs are rebalanced daily to stay dollar-equal, differential price drift between the two names opens up a real net dollar exposure to their common market factor as the holding period progresses -- even though the trade keeps being reported as market-neutral the whole time. The fix is either daily rebalancing of leg notionals (at a real cost) or explicitly tracking and reporting the realized net exposure, instead of assuming the entry-day label still holds at exit.`,
+    python: `import numpy as np
+
+# two correlated but not identical names -- entry is dollar-equal
+entry_notional = 1_000_000
+price_a0, price_b0 = 100.0, 50.0
+shares_a = entry_notional / price_a0    # long leg
+shares_b = -entry_notional / price_b0   # short leg (negative = short)
+
+# over the holding period A happens to outperform B by a few percent
+prices_a = price_a0 * (1 + np.array([0.0, 0.01, 0.02, 0.03, 0.05]))
+prices_b = price_b0 * (1 + np.array([0.0, 0.00, 0.00, 0.01, 0.01]))
+
+notional_a = shares_a * prices_a
+notional_b = shares_b * prices_b  # already negative, since shares_b < 0
+
+net_dollar_exposure = notional_a + notional_b
+print(net_dollar_exposure)
+# starts at 0.0 (dollar-neutral at entry), then drifts positive as A
+# outperforms -- a real net-long exposure the "market-neutral" label
+# never accounts for, growing purely from differential price drift`,
+    trap: `Treating "sized dollar-neutral at entry" as equivalent to "market-neutral for the whole holding period." It's only true instantaneously -- the longer the holding period, or the more the two legs diverge, the more the trade's realized return includes an unhedged directional component the backtest is silently mislabeling.`,
+    followUp: `Does daily rebalancing of the two legs' notionals fix this for free? No -- it keeps the position dollar-neutral at the start of each new day, but that means trading every day on a position you intended to hold passively, which adds real transaction costs that have to be weighed against how much net-exposure drift you're actually willing to tolerate in the first place.`,
+  },
 ];

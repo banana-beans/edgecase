@@ -4714,4 +4714,38 @@ print(time_fill.loc["2026-01-06"])  # 108.4 -- weighted by actual elapsed days`,
     trap: `Using default linear interpolation on a series with uneven gaps quietly computes the wrong fill values -- no error, just numbers that would be correct if every gap were the same length, which they aren't.`,
     followUp: `What if you first reindex onto a perfectly uniform calendar (freq="D", no further gaps) before interpolating? Then linear and time give identical results, since equal row spacing IS equal time spacing on a uniform grid -- the distinction only bites once gap lengths genuinely vary.`,
   },
+  {
+    id: "qr-data-20261223-decimal128-dtype-cash-ledger",
+    module: "data",
+    title: "pandas 2.x's pyarrow-backed decimal128 dtype vs float64 for a cash ledger that needs to reconcile to the exact penny",
+    difficulty: "core",
+    question: `You're building a cash ledger DataFrame -- fees, dividend credits, interest accruals -- with millions of rows, stored as float64. Finance complains the daily total doesn't reconcile to the penny against the custodian's statement, even though every individual row looks correct to two decimal places. What's actually going wrong, and how does pandas 2.x let you fix it at the dtype level?`,
+    thinking: `Remember that binary floating point can't represent most decimal fractions exactly -- 0.1 in float64 is really a repeating binary fraction rounded to the nearest representable value, off by a tiny amount. One row's error is invisible at 2-decimal display precision, but summing millions of rows accumulates that tiny per-row error into a visible, nonzero drift at the total. This isn't a bug you can round away after the fact, since the error is already baked into each stored value before you ever sum anything. pandas 2.x built on pyarrow adds a true fixed-point decimal128 extension dtype, which stores values as scaled integers rather than binary fractions, so arithmetic on it has zero representation error -- at the cost of being slower than float64 and not dropping cleanly into most numpy-based code. The catch: decimal128 only buys you exactness if the values enter the column already decimal (parsed from strings or ints) -- casting an already-computed float64 column to decimal128 afterward just freezes in whatever rounding error float64 already introduced.`,
+    answer: `float64 can't exactly represent most decimal fractions, so summing millions of cash flows accumulates a tiny per-row rounding error into a visible, nonzero drift at the total -- rounding the display afterward doesn't fix it, since the error is already in the stored values. pandas 2.x's pyarrow-backed decimal128 dtype (pd.ArrowDtype(pa.decimal128(precision, scale))) stores values as scaled integers instead of binary fractions, giving exact arithmetic, but only if the values enter as decimal from the start -- casting an already-imprecise float64 column to decimal128 just locks in the error that's already there.`,
+    python: `import pandas as pd
+import pyarrow as pa
+
+# float64 can't exactly represent most decimal fractions -- summing
+# millions of them accumulates visible rounding drift
+fees_float = pd.Series([0.1] * 10_000_000, dtype="float64")
+print(fees_float.sum())
+# 1000000.0000001408 -- not exact, pure binary float drift
+
+# pandas 2.x + pyarrow decimal128: build FROM STRINGS (or integers),
+# never from an already-imprecise float, to stay exact end to end
+fees_exact = pd.Series(
+    ["0.10"] * 10_000_000,
+    dtype=pd.ArrowDtype(pa.decimal128(18, 2)),
+)
+print(fees_exact.sum())
+# 1000000.00 -- exact: stored as scaled integers, no binary conversion
+
+# casting the already-drifted float column afterward does NOT fix it --
+# it just freezes whatever error float64 already baked in
+too_late = fees_float.astype(pd.ArrowDtype(pa.decimal128(18, 2)))
+print(too_late.sum())
+# still carries the float drift, rounded into decimal form`,
+    trap: `Assuming round(total, 2) on a float64 sum "fixes" the reconciliation gap. Rounding only changes the DISPLAYED number -- the underlying stored error is still there, and feeding that rounded float back into further arithmetic (another sum, another join) lets the drift re-accumulate exactly as before.`,
+    followUp: `Why not just store cents as int64 instead of reaching for decimal128 at all? It works and is faster, but it's a convention that lives only in your code's head -- decimal128 generalizes to arbitrary precision and scale and round-trips cleanly through Arrow-based systems like Parquet or a different language's dataframe library, without every consumer needing to independently know "this int64 column secretly means cents."`,
+  },
 ];

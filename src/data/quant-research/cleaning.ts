@@ -4679,4 +4679,38 @@ print(correct_rolling.tolist())  # [nan, 2500.0, 1400.0, 2600.0] -- real per-bar
     trap: `Assuming any column literally named "volume" means per-period volume. A cumulative counter and a per-bar count look identical in a single row -- the tell only shows up once you look at the column's trend across a session (monotonically non-decreasing) versus a real per-bar volume (noisy, can go up or down bar to bar).`,
     followUp: `What happens at the first bar of the NEXT session if you forget to groupby(date) before diffing? The diff crosses the session boundary and computes "today's first cumulative reading minus yesterday's last cumulative reading," which can come out negative or wildly wrong depending on how the vendor resets the counter overnight.`,
   },
+  {
+    id: "qr-cleaning-20261223-negative-volume-silently-absorbed-by-abs",
+    module: "cleaning",
+    title: "A vendor's negative volume value (an impossible data error) gets silently absorbed by squaring or abs() in a downstream calc, instead of surfacing the bad row",
+    difficulty: "warmup",
+    question: `One ticker-day in your feed shows volume = -500000, clearly a vendor glitch since trade volume can never be negative. Your dollar-volume feature (price times volume) flags it immediately as an obviously wrong negative number. But a separate feature elsewhere squares volume as part of a normalization step, and that one shows nothing unusual at all. Why does the same bad row look fine in one place and broken in another, and what should you actually do about it?`,
+    thinking: `Notice that a negative volume isn't a borderline or context-dependent outlier the way an unusually large return might be -- it's a value sitting entirely OUTSIDE the field's legitimate domain, since volume by definition cannot be negative, full stop. The danger is that some downstream math mathematically erases the sign: squaring or abs() turns -500000 into a large but perfectly plausible-looking positive number, so the one place you might have noticed something wrong never gets the chance to. Meanwhile price times volume happens to PRESERVE the sign, so the identical bad row glares there instead. Whether you catch a sign-erasing bug at all becomes pure luck, depending on which formula downstream happens to touch the value first. The actual fix isn't a cleverer transform -- it's validating the field against its known domain (volume >= 0) immediately at ingestion, before any computation gets a chance to launder the impossible value into something that looks fine.`,
+    answer: `Negative volume is outside the field's domain entirely, not a borderline outlier -- but squaring or abs() mathematically erases the impossible sign, making the bad row look like a normal large positive value in any formula that touches it that way, while a sign-preserving formula like price times volume glares immediately. Whether the bug gets caught becomes a matter of which calculation happens to see it first. Validate volume >= 0 at ingestion, before any computation can launder a certain data error into something that looks plausible.`,
+    python: `import pandas as pd
+
+bars = pd.DataFrame({
+    "ticker": ["XYZ"] * 3,
+    "price": [50.0, 50.5, 51.0],
+    "volume": [120000, -500000, 98000],  # the middle row is a vendor glitch
+})
+
+# squaring (or abs()) silently erases the impossible sign -- this
+# "looks" like a perfectly normal, large positive volume afterward
+squared_vol = bars["volume"] ** 2
+print(squared_vol.iloc[1])
+# 250000000000.0 -- large but plausible-looking, the error is now invisible
+
+# price * volume PRESERVES the sign, so the identical bad row glares here
+dollar_volume = bars["price"] * bars["volume"]
+print(dollar_volume.iloc[1])
+# -25250000.0 -- obviously wrong, but only because this formula kept the sign
+
+# the real fix: validate the field's domain at ingestion, before any
+# computation gets a chance to launder the impossible value away
+invalid_volume = bars["volume"] < 0
+print(bars.loc[invalid_volume])`,
+    trap: `Trusting that "the numbers downstream look reasonable" means the data was clean. A sign-erasing operation can make a 100%-certain, impossible data error completely invisible in exactly the place you'd otherwise expect a sanity check to catch it.`,
+    followUp: `What about a volume of exactly 0 on a day the price clearly moved? Zero is still IN-domain -- a real halt or a day with no reported print can legitimately show it -- so it needs separate handling from a negative value, which is never in-domain regardless of context. Don't lump "suspicious" and "impossible" into the same catch-all filter.`,
+  },
 ];

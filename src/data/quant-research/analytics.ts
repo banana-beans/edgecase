@@ -4629,4 +4629,38 @@ for name, series in [("fund", fund), ("sleeve_a", sleeve_a),
     trap: `Concluding from a significant whole-book coefficient that "the firm's process times the market well." Averaging three sleeves together can manufacture an aggregate signal that's entirely attributable to one PM's genuine skill, with the other two contributing nothing but noise that happened not to cancel it out.`,
     followUp: `What if two sleeves show modest, individually-insignificant positive coefficients that nonetheless add up to the fund-level significance, with no single sleeve dominating? That's a genuinely different and more reassuring finding than one sleeve driving everything -- broad, if individually weak, timing ability is more likely to persist through a single PM's departure than a result concentrated in one book.`,
   },
+  {
+    id: "qr-analytics-20261223-calendar-year-vs-trailing-twelve-month-return",
+    module: "analytics",
+    title: "A tearsheet's 'annual return' can mean calendar-year-to-date or trailing-twelve-months -- they're different numbers for the same strategy on any non-year-end report date",
+    difficulty: "warmup",
+    question: `Two tearsheets both report "2026 annual return: 14%" for the same strategy, both generated on the same day in late November. One computed it from January 1 through the latest available close; the other computed a trailing 12-month window ending on that same November date. Why don't these two numbers have to agree, and which one is "the" 2026 return?`,
+    thinking: `Notice these are simply two different, equally well-defined windows that happen to share a casual label. Calendar-year-to-date covers January 1 of THIS year through today, so in late November it's missing the final five or six weeks of the year entirely. Trailing-twelve-months covers the last 365 days regardless of which calendar year they fall in, so it includes roughly the equivalent final weeks of the PRIOR year instead of this year's. Unless the strategy's return happened to be identical in those two non-overlapping tail windows -- the weeks being omitted from this year versus the weeks being swapped in from last year -- the two figures will differ, sometimes by a lot if either tail window had an unusual move. Neither one is wrong on its own; the problem is calling both of them simply "2026 annual return" with no qualifier, which invites a reader to compare two tearsheets built on different conventions as if they measured the exact same thing.`,
+    answer: `Calendar-year-to-date and trailing-twelve-months are two different, non-identical windows: the first is January-through-today of the current year, the second swaps in the equivalent recent weeks of the PRIOR year instead of this year's. They only coincide exactly at year-end. Always label which convention a reported "annual return" uses, and never compare two tearsheets' annual figures without first checking they used the same one.`,
+    python: `import pandas as pd
+import numpy as np
+
+rng = np.random.default_rng(0)
+dates = pd.date_range("2025-01-01", "2026-11-28", freq="B")
+daily_returns = pd.Series(rng.normal(0.0004, 0.01, len(dates)), index=dates)
+nav = (1 + daily_returns).cumprod()
+
+as_of = pd.Timestamp("2026-11-28")
+
+# calendar-year-to-date: Jan 1 of THIS year through today
+ytd_start = nav.loc["2026-01-01":as_of].iloc[0]
+ytd_return = nav.loc[as_of] / ytd_start - 1
+print(round(ytd_return, 4))
+
+# trailing twelve months: the last 365 days, spanning into last year
+ttm_start_date = as_of - pd.Timedelta(days=365)
+ttm_start = nav.loc[ttm_start_date:as_of].iloc[0]
+ttm_return = nav.loc[as_of] / ttm_start - 1
+print(round(ttm_return, 4))
+
+# the two numbers differ because they cover non-identical windows --
+# ytd is missing Dec 2026, ttm is missing Dec 2025's return instead`,
+    trap: `Assuming "annual return" on a tearsheet is self-explanatory without checking the window convention. Comparing a calendar-YTD figure from one fund against a trailing-twelve-month figure from another silently compares two different measurement periods as if they were the same statistic.`,
+    followUp: `Does this same ambiguity apply to a reported "quarterly return"? Yes, identically -- calendar-quarter-to-date and trailing-three-months diverge the same way any time you're inside a period rather than exactly at its boundary, and the fix is the same: always state which convention, never assume the reader shares your default.`,
+  },
 ];

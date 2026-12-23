@@ -4765,4 +4765,36 @@ print(np.round(vt[0], 3))  # PC1 loadings -- should spread across all 4 ratios,
     trap: `Assuming "an autoencoder can represent anything linear PCA can, plus more" automatically means it WILL learn something better in practice. More representational capacity on a small, noisy panel just as often means more overfit noise, not more real signal -- extra flexibility without more real signal to find just gives the model more rope to hang itself with.`,
     followUp: `How would you actually test whether the nonlinear capacity is earning its keep? Compare each method's compressed features on OUT-OF-SAMPLE forward-return IC, not in-sample reconstruction error -- an autoencoder will almost always win on reconstruction error by construction, since that's literally what it's trained to minimize, and that tells you nothing about whether the extra structure it found is real signal or noise it memorized.`,
   },
+  {
+    id: "qr-features-20261223-ratio-of-sums-vs-mean-of-ratios-vwap",
+    module: "features",
+    title: "Rolling ratio-of-sums vs rolling mean-of-ratios for a VWAP-style feature -- they are not the same number",
+    difficulty: "core",
+    question: `You want a 20-day volume-weighted average price (VWAP) feature. One teammate computes (rolling 20-day sum of price times volume) divided by (rolling 20-day sum of volume). Another computes the rolling 20-day mean of each day's own (price times volume, divided by that same day's volume). Both claim to be computing VWAP. Why do these give different numbers, and which one is the real VWAP?`,
+    thinking: `Walk through what each formula actually does to volume before the cross-day averaging happens. Ratio-of-sums divides a sum of (price times volume) by a sum of volume -- that's the textbook definition of a weighted average, and it naturally gives heavier-volume days more influence on the blended price, exactly what "volume-weighted" is supposed to mean. Mean-of-ratios instead divides INSIDE every single day's term first: (price times volume) divided by that SAME day's volume is just price, full stop, volume has already cancelled out before you ever average across days. So by the time the rolling mean runs, you're really just computing the unweighted rolling mean of price, dressed up to look volume-aware because volume appeared somewhere in the formula. This is the general mean-of-ratios-is-not-ratio-of-means trap: whenever you're tempted to divide first and average second, check whether the thing you divided by actually survives to influence the final cross-observation weighting, or whether it quietly cancelled out before the averaging step ever saw it.`,
+    answer: `Ratio-of-sums is the real VWAP -- dividing a volume-weighted sum by total volume correctly gives heavy-volume days more weight in the blended price. Mean-of-ratios silently reduces to the unweighted rolling mean of price, because volume cancels out inside each day's own term before any cross-day averaging happens, so it never actually influences the weighting despite volume appearing in the formula.`,
+    python: `import pandas as pd
+
+bars = pd.DataFrame({
+    "price": [100.0, 102.0, 98.0, 101.0],
+    "volume": [1_000_000, 50_000, 900_000, 60_000],  # two heavy days, two light
+})
+
+# correct VWAP: ratio of rolling SUMS -- heavy-volume days dominate
+# both the numerator and the denominator proportionally to their size
+dollar_vol = bars["price"] * bars["volume"]
+vwap_correct = dollar_vol.rolling(4).sum() / bars["volume"].rolling(4).sum()
+print(vwap_correct.iloc[-1])
+# roughly 99.9 -- pulled toward the two heavy-volume days (100, 98)
+
+# wrong: rolling mean of each day's own ratio -- volume cancels inside
+# every term BEFORE any cross-day averaging, so this is just mean(price)
+daily_ratio = dollar_vol / bars["volume"]  # reduces to price, volume already gone
+vwap_wrong = daily_ratio.rolling(4).mean()
+print(vwap_wrong.iloc[-1])
+# 100.25 -- equal-weights all four days, ignoring that two of them
+# carried over 90% of the period's actual volume`,
+    trap: `Believing a formula is volume-weighted just because volume appears somewhere inside it. If volume cancels out before the cross-day aggregation step runs, it never actually influenced the weighting, no matter how volume-aware the code looks at a glance.`,
+    followUp: `What about computing it with rolling().apply(), passing volume in as explicit weights inside each window? Mathematically equivalent to the ratio-of-sums version, but far slower -- rolling().apply() falls back to a Python-level loop over each window instead of two vectorized rolling sums, so ratio-of-sums is still the version you want even once you understand the weighted-average math correctly.`,
+  },
 ];
