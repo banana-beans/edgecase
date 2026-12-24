@@ -4865,4 +4865,38 @@ print(round(normal_half_width, 4), "vs conformal:", round(half_width, 4))`,
     trap: `Reaching for the familiar closed-form SE formula just because it's the standard one quoted for correlation confidence intervals, without first checking whether its continuous-no-ties derivation actually matches the shape of your signal.`,
     followUp: `Does the same problem affect the rank-IC POINT ESTIMATE itself, not just its reported standard error? Less directly -- Spearman's rho computed on average ranks is still a well-defined, if slightly compressed, statistic; it's specifically the VARIANCE formula, built on an assumption about how the ranks are distributed, that breaks under ties, which is why the point estimate can look perfectly reasonable while its reported confidence interval is quietly wrong.`,
   },
+  {
+    id: "qr-stats-20261224-power-vs-significance",
+    module: "stats",
+    title: "A non-significant p-value with low statistical power tells you almost nothing about whether a signal is real",
+    difficulty: "warmup",
+    question: `You backtest a new signal on 8 months of data -- the only history you have -- and get an IC with a p-value of 0.22, well above the usual 0.05 cutoff. You tell your manager "the signal doesn't work." They ask: how confident are you that it doesn't work, versus you just didn't have enough data to tell? How do you actually answer that, beyond re-stating the p-value?`,
+    thinking: `A p-value only answers one question: assuming the TRUE effect is exactly zero, how surprising is data this extreme. It says nothing directly about the separate question your manager is actually asking, which is about statistical power -- the probability your test would have detected a real effect of a plausible size, GIVEN how much data you actually had. With only 8 months of noisy daily data, a test can easily have, say, only 30% power to detect a realistic IC of 0.02 -- meaning even if the signal genuinely works at that strength, you'd expect to see a non-significant result roughly 70% of the time purely from insufficient sample size, with zero relation to whether the signal is real. A non-significant p-value under low power is therefore close to uninformative: it's consistent with "no effect" and almost equally consistent with "real effect, just not enough data to see it yet." The honest answer isn't "the signal doesn't work," it's "I don't have enough data yet to distinguish those two possibilities" -- and the way to make that concrete is computing the power your test actually had, not just reporting the p-value in isolation.`,
+    answer: `A p-value of 0.22 only tells you that result isn't surprising under a true-zero null -- it says nothing about whether you had enough data to detect a real, modest effect in the first place. With 8 months of daily data, the test's statistical power to detect a realistic IC around 0.02 could easily be well under 50%, meaning a non-significant result is expected even if the signal genuinely works. The honest statement is "inconclusive, underpowered" rather than "doesn't work," and the fix is estimating the required sample size for the IC magnitude you actually care about before writing off the signal.`,
+    python: `import numpy as np
+from scipy import stats
+
+def required_days_for_power(target_ic: float, alpha: float = 0.05, power: float = 0.80) -> int:
+    # approximate IC significance test as a correlation z-test; solve the
+    # standard sample-size formula for a two-sided test at the given power
+    z_alpha = stats.norm.ppf(1 - alpha / 2)
+    z_power = stats.norm.ppf(power)
+    n = ((z_alpha + z_power) / np.arctanh(target_ic)) ** 2 + 3
+    return int(np.ceil(n))
+
+n_needed = required_days_for_power(target_ic=0.02, power=0.80)
+print(n_needed)  # roughly 1900+ days -- about 7.5 trading years, not 8 months
+
+# with only ~170 trading days (8 months) actually available, compute the
+# power YOU had, rather than only reporting the p-value you got
+def achieved_power(n: int, target_ic: float, alpha: float = 0.05) -> float:
+    z_alpha = stats.norm.ppf(1 - alpha / 2)
+    se = 1 / np.sqrt(n - 3)
+    z_effect = np.arctanh(target_ic) / se
+    return 1 - stats.norm.cdf(z_alpha - z_effect)
+
+print(achieved_power(n=170, target_ic=0.02))  # likely well under 0.30`,
+    trap: `Treating "not statistically significant" as equivalent to "statistically confirmed to be zero." Those are different claims -- the first just means the test couldn't distinguish your result from zero at the chosen threshold, which can happen either because the true effect is zero OR because the test didn't have enough data to see a real, smaller effect; only a power calculation tells you which situation you're actually in.`,
+    followUp: `Suppose you run the power calculation and find you had 85% power to detect the IC magnitude you cared about, and still got p=0.22 -- does that change your answer? Yes, substantially -- high achieved power turns a non-significant result into real evidence against an effect of that size existing, rather than just an inconclusive shrug, which is exactly why reporting achieved power alongside the p-value (not instead of it) is the complete picture.`,
+  },
 ];

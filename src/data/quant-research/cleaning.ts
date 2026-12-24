@@ -4713,4 +4713,41 @@ print(bars.loc[invalid_volume])`,
     trap: `Trusting that "the numbers downstream look reasonable" means the data was clean. A sign-erasing operation can make a 100%-certain, impossible data error completely invisible in exactly the place you'd otherwise expect a sanity check to catch it.`,
     followUp: `What about a volume of exactly 0 on a day the price clearly moved? Zero is still IN-domain -- a real halt or a day with no reported print can legitimately show it -- so it needs separate handling from a negative value, which is never in-domain regardless of context. Don't lump "suspicious" and "impossible" into the same catch-all filter.`,
   },
+  {
+    id: "qr-cleaning-20261224-exchange-migration-microstructure",
+    module: "cleaning",
+    title: "A ticker's exchange migration changes tick size and opening-auction mechanics with no price-history flag",
+    difficulty: "core",
+    question: `A mid-cap stock moved its primary listing from NYSE to Nasdaq three years ago; the ticker symbol never changed. You're building a microstructure feature off opening-auction imbalance data, and it works fine on recent history but produces garbage for years before the migration. Your price and volume series show nothing unusual across the switch. What actually broke, and why wouldn't a normal data-quality check catch it?`,
+    thinking: `Separate what a corporate action changes from what an exchange migration changes. A split, merger, or ticker change rewrites the price or volume SERIES itself, which is exactly what your cleaning checks are built to catch -- continuity gaps, implied ratios, volume discontinuities. An exchange migration is different: price and volume keep behaving completely normally across the switch, because the stock itself didn't do anything. What silently changed is the MARKET STRUCTURE the data was generated under -- NYSE and Nasdaq have historically used different opening auction designs, different minimum tick increments at points in history, and different imbalance-publication conventions. A feature built on "opening auction imbalance" is implicitly reading a specific exchange's auction mechanics into its formula; once the primary listing moves, the same column name describes a structurally different process, and no price-continuity check was ever going to catch that because the thing that broke isn't in the price series at all.`,
+    answer: `The price and volume series are completely continuous because the company didn't change -- only the market microstructure generating the data did. NYSE and Nasdaq run structurally different opening auctions and imbalance-publication conventions, so a feature calibrated on one exchange's auction mechanics reads a different process after the migration, with nothing in the price or volume history itself to flag the switch. The fix is tracking primary-listing-venue as its own point-in-time attribute per ticker, not inferring it from price behavior.`,
+    python: `import pandas as pd
+
+# a minimal per-ticker listing-venue history -- maintained separately
+# from the price series, since nothing in prices will ever reveal this
+listing_changes = pd.DataFrame({
+    "ticker": ["XYZ"],
+    "effective_date": [pd.Timestamp("2023-06-12")],
+    "new_venue": ["NASDAQ"],
+})
+
+bars = pd.DataFrame({
+    "date": pd.date_range("2022-01-01", periods=4, freq="YS"),
+    "ticker": "XYZ",
+    "open_imbalance": [1000, 1200, 900, 1100],
+})
+
+# tag each bar with the venue that was ACTUALLY primary-listing at that date,
+# via merge_asof against the listing-change log, not a single hardcoded venue
+bars = bars.sort_values("date")
+listing_changes = listing_changes.rename(columns={"effective_date": "date"}).sort_values("date")
+bars = pd.merge_asof(bars, listing_changes[["date", "new_venue"]], on="date", direction="backward")
+bars["venue"] = bars["new_venue"].fillna("NYSE")  # default for dates before any logged change
+
+print(bars[["date", "venue"]])
+# the auction-imbalance feature should branch its formula on this column,
+# not assume one exchange's mechanics for the ticker's entire history`,
+    trap: `Treating "the price and volume series look clean across the migration date" as proof the data is fine. Continuity checks only catch changes IN the series; a venue migration changes the process that GENERATES the series while leaving every individual number perfectly plausible, so a clean-looking history is exactly what you'd expect whether or not this bug is present.`,
+    followUp: `What about a stock that's dual-listed and the "primary" listing designation itself flips back and forth over time (common for some ADRs and cross-listed names)? You can't resolve it with one static effective_date at all -- you need a genuine time-varying venue history, same shape as a corporate-action log, maintained with its own point-in-time discipline.`,
+  },
 ];

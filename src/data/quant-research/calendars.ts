@@ -4503,4 +4503,37 @@ print(len(trading_days) - 1)
     trap: `Feeding the OCC's Saturday field directly into a trading-day count or trading-calendar lookup. It's not a trading day at all, so the count comes out one day off from the Friday you actually meant, and nothing about the mistake looks obviously wrong since the Saturday field itself is a real, correctly-reported value.`,
     followUp: `What about monthly contracts rescheduled off the third Friday because it happened to be a market holiday (rare, but it happens)? The Saturday-after convention still applies relative to whatever the REALIZED last trading day becomes, not to a fixed "third Friday of month" formula -- so you still have to derive the last trading day from the actual calendar rather than hardcode the usual rule.`,
   },
+  {
+    id: "qr-calendars-20261224-0dte-expiration-calendar",
+    module: "calendars",
+    title: "0DTE options break a calendar function that assumes expiration always lands on a future trading day",
+    difficulty: "hard",
+    question: `Your options-analytics code has a helper, days_to_expiry(trade_date, expiry_date), that counts trading days between the two using np.busday_count and then divides vol inputs by that count. Since 0DTE (same-day expiration) contracts became common, the function occasionally throws a ZeroDivisionError or returns a weirdly negative number. What's going on, and how do you fix the function's assumption?`,
+    thinking: `Walk through what busday_count actually computes: it is defined as an exclusive, half-open count of valid business days from the START date up to but not including the END date. The function was written implicitly assuming expiry is always strictly after trade_date, so days_to_expiry always comes back >= 1. A 0DTE option breaks that assumption at the root: trade_date equals expiry_date, so the count is legitimately zero, not an edge case the function mishandled -- dividing annualized vol by zero trading days is a real mathematical singularity, not a bug to patch around with try/except. The actual fix is upstream of the arithmetic: 0DTE time-to-expiry has to be measured in sub-day units (hours or minutes remaining in the session), not whole trading days, because "zero trading days left" and "six hours left before expiry" are two completely different amounts of time risk for the exact same underlying number.`,
+    answer: `busday_count's exclusive definition correctly returns 0 when trade_date equals expiry_date -- that's not a bug, it's the honest answer that zero FULL trading days remain. The function's real flaw is using a days-based time-to-expiry unit at all for a contract that can expire same-day: 0DTE time value has to be measured as a fraction of the session (hours/minutes remaining until the close), not in whole trading days, since dividing by zero days is a genuine singularity, not an edge case to catch and retry.`,
+    python: `import numpy as np
+import pandas as pd
+
+def time_to_expiry_years(now: pd.Timestamp, expiry_date: pd.Timestamp,
+                          session_close: pd.Timestamp, trading_days_per_year: int = 252) -> float:
+    # whole trading days strictly BETWEEN today and expiry (excludes both ends)
+    full_days = np.busday_count(now.date(), expiry_date.date())
+
+    if now.date() == expiry_date.date():
+        # 0DTE: no whole trading days left -- measure the SAME session's
+        # remaining time as a fraction of one trading day instead
+        seconds_left = max((session_close - now).total_seconds(), 0.0)
+        session_seconds = 6.5 * 3600  # a 6.5-hour cash equity session
+        fraction_of_day = seconds_left / session_seconds
+        return fraction_of_day / trading_days_per_year
+
+    return full_days / trading_days_per_year
+
+now = pd.Timestamp("2026-12-24 14:00")
+close = pd.Timestamp("2026-12-24 16:00")
+expiry = pd.Timestamp("2026-12-24")
+print(time_to_expiry_years(now, expiry, close))  # small positive fraction, never a /0`,
+    trap: `Wrapping the division in a try/except ZeroDivisionError and falling back to some small epsilon like 1e-6 trading days. That silently manufactures an arbitrary, unexamined number that then flows into a Black-Scholes-style vol calc -- the right fix is changing what unit you're measuring in for same-day expiry, not disguising a real zero with a fake near-zero.`,
+    followUp: `How would you handle a contract that expires intraday but NOT at the close -- say a 0DTE SPX option settling off an AM print? The "remaining session" denominator isn't 6.5 hours from now to the regular close anymore; it has to be hours from now to the contract's own actual settlement cutoff, which for AM-settled index options can be the opening print, not the close at all.`,
+  },
 ];

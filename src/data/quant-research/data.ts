@@ -4748,4 +4748,35 @@ print(too_late.sum())
     trap: `Assuming round(total, 2) on a float64 sum "fixes" the reconciliation gap. Rounding only changes the DISPLAYED number -- the underlying stored error is still there, and feeding that rounded float back into further arithmetic (another sum, another join) lets the drift re-accumulate exactly as before.`,
     followUp: `Why not just store cents as int64 instead of reaching for decimal128 at all? It works and is faster, but it's a convention that lives only in your code's head -- decimal128 generalizes to arbitrary precision and scale and round-trips cleanly through Arrow-based systems like Parquet or a different language's dataframe library, without every consumer needing to independently know "this int64 column secretly means cents."`,
   },
+  {
+    id: "qr-data-20261224-accounting-parens-negative",
+    module: "data",
+    title: "Accounting-format negative numbers in parentheses silently parse as strings, not negative floats",
+    difficulty: "core",
+    question: `An Excel-exported vendor file has a column of P&L figures where negative numbers are written in accounting format, like (1,234.56) instead of -1234.56. You load it with pd.read_csv and the column comes back as dtype object instead of float64. What's happening, and how do you fix it without a python loop?`,
+    thinking: `pandas' numeric type inference is strictly regex/format-based: it recognizes digits, a single leading minus sign, and decimal points, but parentheses and thousands commas are not part of that grammar, so the whole column falls back to a generic object dtype full of strings. The real risk isn't just the dtype -- it's that if you don't fully understand the convention, you might strip commas and parentheses but forget the minus sign, turning every negative figure into a same-magnitude POSITIVE float, which is worse than leaving it as a string because it looks completely plausible and passes any null check. Think of the fix as two separate string transforms before conversion: strip the thousands separator, and detect "wrapped in parentheses" as the negative-sign signal, flipping sign explicitly. Vectorize with the .str accessor so you never write a per-row loop.`,
+    answer: `pandas' numeric parser only understands digits, one leading minus, and a decimal point -- commas and parentheses aren't part of that grammar, so the whole column loads as object/string dtype. Fix it vectorized: strip the thousands commas, detect values wrapped in parentheses as the negative sign, strip the parens, then multiply those rows by -1 before casting to float. Never strip the parentheses without separately flipping the sign -- that silently turns every loss into a same-size gain.`,
+    python: `import pandas as pd
+
+raw = pd.Series(["1,234.56", "(2,500.00)", "300.10", "(45.00)"])
+
+# detect "wrapped in parens" BEFORE stripping anything -- this is the
+# only signal that the original number was negative
+is_negative = raw.str.startswith("(") & raw.str.endswith(")")
+
+# strip thousands separators and the parens themselves, left with a
+# clean digits-and-decimal string pandas' numeric parser understands
+cleaned = (
+    raw.str.replace(",", "", regex=False)
+       .str.strip("()")
+)
+
+numeric = pd.to_numeric(cleaned)
+numeric = numeric.where(~is_negative, -numeric)  # flip sign where parens said so
+
+print(numeric.tolist())
+# [1234.56, -2500.0, 300.1, -45.0]`,
+    trap: `Using str.replace to strip "(" and ")" and then casting straight to float. The parentheses vanish, the string becomes a clean positive number, pd.to_numeric succeeds with no error or warning -- and every negative figure in the column is now silently wrong by a factor of -1, with nothing in the dtype or the row count to flag it.`,
+    followUp: `What if the same file also uses a trailing "CR"/"DR" suffix convention instead of parentheses on a different column? Same two-step pattern -- detect the sign-indicating suffix first, strip it, then apply the sign -- but you'd want a quick value_counts() on whatever suffixes actually appear before trusting your regex covers all of them, since a vendor file can mix conventions across columns without warning.`,
+  },
 ];

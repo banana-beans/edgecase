@@ -4663,4 +4663,49 @@ print(round(ttm_return, 4))
     trap: `Assuming "annual return" on a tearsheet is self-explanatory without checking the window convention. Comparing a calendar-YTD figure from one fund against a trailing-twelve-month figure from another silently compares two different measurement periods as if they were the same statistic.`,
     followUp: `Does this same ambiguity apply to a reported "quarterly return"? Yes, identically -- calendar-quarter-to-date and trailing-three-months diverge the same way any time you're inside a period rather than exactly at its boundary, and the fix is the same: always state which convention, never assume the reader shares your default.`,
   },
+  {
+    id: "qr-analytics-20261224-net-of-everything-fee-layering",
+    module: "analytics",
+    title: "A Sharpe net of financing but gross of management fee overstates what an allocator actually nets",
+    difficulty: "core",
+    question: `Your tearsheet reports a strategy's Sharpe ratio as "2.1, net of financing costs." An allocator evaluating the fund asks for the Sharpe "net of everything" before committing capital. Why isn't "net of financing costs" already the number they need, and what else has to come out?`,
+    thinking: `Treat fee layering as a list of deductions, each of which lives at a different point in the chain from gross trading P&L to what actually lands in an investor's account, and "net of financing" only removes ONE of them -- the cost of borrowing or leverage used to run the strategy itself. On top of that sits the fund's own fee structure: a management fee (a flat percentage of AUM, charged regardless of performance) and typically an incentive/performance fee (a cut of profits, often with a high-water mark gating when it's even charged). Each of those fees changes BOTH the mean and the variance of what the investor actually experiences, and crucially they interact with each other and with financing in a non-additive way -- a performance fee, for instance, asymmetrically shaves gains but doesn't refund losses, which changes the shape of the realized return distribution, not just its average, so you can't get the fully-net number by just subtracting a few more percentage points off the reported Sharpe.`,
+    answer: `"Net of financing" only removes the cost of leverage used to run the strategy -- it says nothing about the fund's own management fee (a flat AUM-based charge) or incentive fee (a cut of profits, often gated by a high-water mark). Both of those still need to come out before you get what an investor actually nets, and because a performance fee asymmetrically shaves gains without refunding losses, it changes the shape of the return distribution, not just its mean -- so the fully net Sharpe has to be recomputed from the actual realized-to-investor return series, not estimated by subtracting a few more points off the gross number.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(3)
+gross_monthly = rng.normal(0.012, 0.03, size=60)  # already net of financing
+
+mgmt_fee_annual = 0.02
+incentive_fee_pct = 0.20
+
+def apply_fees(monthly_returns: np.ndarray, mgmt_annual: float, incentive_pct: float) -> np.ndarray:
+    mgmt_monthly = mgmt_annual / 12
+    nav = 1.0
+    high_water_mark = 1.0
+    net_returns = np.empty_like(monthly_returns)
+
+    for i, r in enumerate(monthly_returns):
+        nav_before_fees = nav * (1 + r) * (1 - mgmt_monthly)  # flat fee, regardless of P&L
+        # incentive fee only on profit ABOVE the prior high-water mark
+        if nav_before_fees > high_water_mark:
+            profit_above_hwm = nav_before_fees - high_water_mark
+            incentive_charge = profit_above_hwm * incentive_pct
+            nav_after = nav_before_fees - incentive_charge
+            high_water_mark = nav_after
+        else:
+            nav_after = nav_before_fees
+        net_returns[i] = nav_after / nav - 1
+        nav = nav_after
+    return net_returns
+
+net_to_investor = apply_fees(gross_monthly, mgmt_fee_annual, incentive_fee_pct)
+
+sharpe_gross = gross_monthly.mean() / gross_monthly.std() * np.sqrt(12)
+sharpe_net = net_to_investor.mean() / net_to_investor.std() * np.sqrt(12)
+print("net-of-financing Sharpe: ", round(sharpe_gross, 2))
+print("net-of-everything Sharpe:", round(sharpe_net, 2))`,
+    trap: `Estimating the "fully net" Sharpe by subtracting the management and incentive fee percentages off the gross Sharpe as if fees were a simple flat haircut. A high-water-mark-gated incentive fee is path-dependent and asymmetric -- it doesn't apply in loss months and claws nothing back for past losses -- so it reshapes the whole return distribution, and the only correct way to get the net Sharpe is simulating or computing the actual net return series month by month, not adjusting the headline number algebraically.`,
+    followUp: `How does a hurdle rate (the fund only takes an incentive fee on returns above some threshold, like T-bill yield) change this further? It adds another path-dependent branch to the fee logic -- the incentive fee now only bites on profit above BOTH the high-water mark AND the hurdle, whichever is more binding in a given period -- so the net return series has to track three running state variables (NAV, high-water mark, and the hurdle's own compounding) instead of two.`,
+  },
 ];

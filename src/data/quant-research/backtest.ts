@@ -4655,4 +4655,44 @@ print(net_dollar_exposure)
     trap: `Treating "sized dollar-neutral at entry" as equivalent to "market-neutral for the whole holding period." It's only true instantaneously -- the longer the holding period, or the more the two legs diverge, the more the trade's realized return includes an unhedged directional component the backtest is silently mislabeling.`,
     followUp: `Does daily rebalancing of the two legs' notionals fix this for free? No -- it keeps the position dollar-neutral at the start of each new day, but that means trading every day on a position you intended to hold passively, which adds real transaction costs that have to be weighed against how much net-exposure drift you're actually willing to tolerate in the first place.`,
   },
+  {
+    id: "qr-backtest-20261224-walk-forward-fold-variance",
+    module: "backtest",
+    title: "Concatenating walk-forward OOS folds into one Sharpe still understates the true across-fold variance",
+    difficulty: "core",
+    question: `You run a proper walk-forward backtest: train on a rolling window, test on the next out-of-sample quarter, roll forward, repeat for 5 years. You concatenate all the OOS quarters into one return series and report a single Sharpe ratio off it, confident this avoids look-ahead bias. Your manager asks for a confidence interval on that Sharpe. What's subtle about computing one here that a standard Sharpe-SE formula misses?`,
+    thinking: `The walk-forward structure correctly avoids look-ahead bias -- each quarter really was predicted using only data available before it -- but concatenating the folds into one long series and treating every day in it as an independent draw erases a different piece of information: which fold each day came from. Days within the SAME OOS quarter share one retrained model, so their errors are correlated through that model's specific quirks for that window, not just through ordinary daily return autocorrelation. A standard Sharpe standard-error formula, even a Newey-West-corrected one tuned for daily autocorrelation, is calibrated for within-series dependence structure, not for "20 quarters, each internally correlated by sharing one model fit." The honest uncertainty measure treats each FOLD, not each day, as closer to the unit of real information -- your effective sample size for "how many independent looks at this strategy's edge do I have" is closer to the number of retrain folds (maybe 20) than the number of trading days (maybe 1,250), and a block bootstrap resampling whole folds, not individual days, respects that.`,
+    answer: `Concatenating folds and computing a standard Sharpe SE treats every day as an independent information unit, but days within one OOS fold share a single retrained model's idiosyncrasies -- so the true unit of independent information is closer to the number of folds (maybe 20) than the number of days (maybe 1,250). The fix is a block bootstrap that resamples whole folds, not individual days, which gives an honestly wider -- and more trustworthy -- confidence interval than any day-level formula, Newey-West-corrected or not.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(7)
+
+# toy: 20 OOS quarters, each ~63 trading days, each quarter's returns
+# correlated through that quarter's own retrained-model idiosyncrasies
+n_folds, days_per_fold = 20, 63
+fold_skill = rng.normal(0.0003, 0.0004, size=n_folds)       # per-fold model quality varies
+daily_noise = rng.normal(0, 0.01, size=(n_folds, days_per_fold))
+fold_returns = fold_skill[:, None] + daily_noise             # (n_folds, days_per_fold)
+
+all_days = fold_returns.ravel()
+naive_sharpe = all_days.mean() / all_days.std() * np.sqrt(252)
+print("naive day-level Sharpe:", round(naive_sharpe, 2))
+
+def block_bootstrap_sharpe(fold_returns: np.ndarray, n_boot: int = 2000) -> np.ndarray:
+    n_folds = fold_returns.shape[0]
+    sharpes = np.empty(n_boot)
+    for b in range(n_boot):
+        # resample WHOLE FOLDS with replacement -- preserves within-fold correlation
+        sampled_folds = rng.integers(0, n_folds, size=n_folds)
+        resampled = fold_returns[sampled_folds].ravel()
+        sharpes[b] = resampled.mean() / resampled.std() * np.sqrt(252)
+    return sharpes
+
+boot = block_bootstrap_sharpe(fold_returns)
+ci_low, ci_high = np.percentile(boot, 5), np.percentile(boot, 95)
+print("block-bootstrap 90% CI:", round(ci_low, 2), round(ci_high, 2))
+# materially wider than a naive day-level SE formula would report`,
+    trap: `Reporting a Newey-West-adjusted Sharpe SE on the concatenated series and calling it "corrected for dependence." Newey-West corrects for ordinary serial autocorrelation between nearby days -- it has no concept of "these 63 days all came from one shared model fit" versus "these 63 days are just autocorrelated," so it still systematically understates uncertainty in a walk-forward setup, just less badly than assuming full independence would.`,
+    followUp: `Does this change if you retrain MORE frequently -- say, monthly instead of quarterly, giving you 60 folds instead of 20 over the same 5 years? It helps, since more folds means more independent-ish information units, but each fold also gets less OOS data to estimate skill from, and if adjacent folds' models end up highly correlated anyway (similar training windows producing similar models), the effective independent-fold count can still be smaller than the raw fold count suggests.`,
+  },
 ];

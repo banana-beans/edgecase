@@ -4681,4 +4681,35 @@ print(shares_to_sell)
     trap: `Reading a forced trim like this in the trade blotter as "the optimizer took profit on a winner." It looks identical to a genuine signal-driven trim, but the trigger was entirely the price cap's mechanics, and conflating the two hides whether your risk limits are quietly overriding your alpha.`,
     followUp: `What's the usual fix if you want a concentration limit that scales naturally with price instead of mechanically fighting every winner? Express the cap as a percent of total book NAV (or of ADV) rather than a flat dollar figure -- it still caps concentration, but the ceiling itself moves with the book's own size and the name's own liquidity instead of silently tightening in share terms every time a position goes right.`,
   },
+  {
+    id: "qr-portfolio-20261224-stale-factor-neutralization",
+    module: "portfolio",
+    title: "A factor-neutral optimizer constrained against stale factor loadings silently neutralizes exposure that no longer exists",
+    difficulty: "hard",
+    question: `Your optimizer enforces a hard constraint -- net exposure to the Value factor must sit within a tight band -- using factor loadings computed from a risk model refreshed monthly. Three weeks after the last refresh, a name in your book reports earnings and its valuation multiple moves sharply. The optimizer still "successfully" enforces the Value-neutral constraint. Is the resulting book actually Value-neutral right now? What's the real risk here?`,
+    thinking: `Separate the optimizer's job from the risk model's job. The optimizer is doing exactly what it's told -- it takes the factor loadings as GIVEN, fixed numbers, and finds weights that make the dot product of weights and loadings sit inside your band; it has no way to know those loadings are three weeks stale, because loadings aren't timestamped as "valid until" anything inside the optimization problem itself. The real risk is that the book's TRUE current Value exposure (computed off today's actual multiples) can have already drifted outside the intended band the moment the underlying stock's valuation changed, while the optimizer keeps reporting a satisfied constraint using yesterday's -- or last month's -- numbers. This is structurally the same category of mistake as any PIT staleness bug, just living on the risk-model side of the pipeline instead of the alpha/feature side: a hard constraint is only as fresh as the inputs it was computed against, and "the constraint says it's satisfied" and "the constraint is actually satisfied right now" are two different claims whenever the loadings refresh on a slower cadence than the names in the book actually move.`,
+    answer: `No -- the optimizer only guarantees the constraint holds against the factor loadings it was GIVEN, and those loadings are three weeks stale for a name whose valuation just moved sharply. The optimizer has no mechanism to know its inputs are outdated; it reports a satisfied constraint using numbers that no longer describe the book's actual current exposure. The practical fix is either refreshing loadings for names with a recent material event before the next optimization run, or monitoring realized factor exposure off live prices as a separate check that doesn't trust the optimizer's own inputs.`,
+    python: `import numpy as np
+
+# toy single-factor example: 3 names, Value loadings from last month's
+# risk model refresh, vs what each name's loading would be TODAY
+weights = np.array([0.4, 0.3, 0.3])
+loading_stale = np.array([0.8, -0.2, 0.1])     # what the optimizer sees
+loading_today = np.array([0.1, -0.2, 0.1])      # name 0 re-rated after earnings
+
+exposure_per_optimizer = weights @ loading_stale
+exposure_right_now = weights @ loading_today
+
+print("optimizer thinks exposure =", round(exposure_per_optimizer, 3))   # inside band
+print("actual current exposure   =", round(exposure_right_now, 3))       # may be outside it
+
+# a cheap monitoring check: flag names whose price has moved more than
+# some threshold since the last risk-model refresh date, independent of
+# whether the optimizer itself has any complaint
+price_move_since_refresh = np.array([0.18, 0.02, -0.01])  # name 0 jumped 18%
+stale_flag = np.abs(price_move_since_refresh) > 0.10
+print("names needing a fresher loading before trusting the constraint:", stale_flag)`,
+    trap: `Treating "the optimizer's constraint output says satisfied" as proof the book's risk is actually controlled. A constraint is only ever enforced against the data it was fed -- if that data is stale relative to a real, recent change in the underlying name, the optimizer's green checkmark is reporting on a book that no longer exists.`,
+    followUp: `Would refreshing the risk model more frequently (say, daily instead of monthly) fully solve this? It shrinks the staleness window but doesn't eliminate the structural issue -- any fixed refresh cadence still has a gap between "something material happened" and "the model next updates," so a monitoring layer that reacts to EVENTS (earnings, M&A, a big price move) rather than only a calendar refresh schedule catches cases a faster-but-still-periodic refresh would still miss.`,
+  },
 ];

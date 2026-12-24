@@ -4797,4 +4797,38 @@ print(vwap_wrong.iloc[-1])
     trap: `Believing a formula is volume-weighted just because volume appears somewhere inside it. If volume cancels out before the cross-day aggregation step runs, it never actually influenced the weighting, no matter how volume-aware the code looks at a glance.`,
     followUp: `What about computing it with rolling().apply(), passing volume in as explicit weights inside each window? Mathematically equivalent to the ratio-of-sums version, but far slower -- rolling().apply() falls back to a Python-level loop over each window instead of two vectorized rolling sums, so ratio-of-sums is still the version you want even once you understand the weighted-average math correctly.`,
   },
+  {
+    id: "qr-features-20261224-rank-method-version-drift",
+    module: "features",
+    title: "rank(pct=True)'s tie-breaking default can silently differ across pandas versions, breaking feature reproducibility",
+    difficulty: "warmup",
+    question: `You compute a cross-sectional feature with df.groupby("date")["signal"].rank(pct=True), promise your teammate it's deterministic, and then your nightly pipeline -- running on a newer pandas version after a routine upgrade -- produces slightly different feature values for dates with tied signal values, even though the raw input data hasn't changed at all. Why would simply upgrading a library silently change a "deterministic" calculation?`,
+    thinking: `rank() isn't one formula, it's a family of tie-breaking policies -- average, min, max, first, dense -- controlled by the method parameter, and like most pandas functions with a behavior-defining keyword, it has a DEFAULT that you're implicitly relying on when you don't pass it explicitly. The default has long been "average" and usually still is, but the real lesson is broader than this one parameter: any time you call a pandas method and skip a keyword that controls tie-breaking, sort stability, or NaN handling, you're trusting that the library's default stays the one you tested against, across every future upgrade, forever. Ties matter here specifically because with continuous-looking factor values, exact ties are rare -- but a factor built from rounded or bucketed inputs (an integer rating, a coarse sentiment score) hits ties constantly, and that's exactly where an unstated default quietly becomes load-bearing.`,
+    answer: `rank()'s tie-breaking behavior is controlled by its method parameter (average, min, max, first, dense), and omitting it means relying on whatever the library's current default happens to be -- a real risk across any future upgrade, not just a hypothetical one. The fix is pinning method= explicitly in the call itself, so the feature's behavior is documented in your own code rather than inherited silently from a library default that could change.`,
+    python: `import pandas as pd
+
+df = pd.DataFrame({
+    "date": ["2026-12-24"] * 5,
+    "ticker": list("ABCDE"),
+    "signal": [3, 1, 1, 2, 3],   # two tied pairs: (A, E) and (B, C)
+})
+
+# WRONG WAY: relying on rank()'s current default tie-break with no
+# explicit method= -- works today, is one library upgrade away from
+# silently producing different numbers on identical input
+implicit = df.groupby("date")["signal"].rank(pct=True)
+
+# RIGHT WAY: pin the tie-break policy explicitly in the call, so the
+# feature's behavior is documented in YOUR code, not inherited from
+# whatever pandas currently defaults to
+explicit = df.groupby("date")["signal"].rank(method="average", pct=True)
+
+df["rank_pct"] = explicit
+print(df)
+# A and E (both 3) tie at the same high percentile; B and C (both 1)
+# tie at the same low percentile -- and that tie-break choice is now
+# pinned in code, immune to a future pandas default changing underneath it`,
+    trap: `Assuming "the default has always worked in testing" means the default is safe to leave unstated in production code. A default that happens to match your expectation today is still an implicit dependency on the library's current behavior, and the failure mode -- silent numeric drift with no error, on an upgrade that touches nothing in your own code -- is exactly the kind of bug that's nearly impossible to trace back to its cause after the fact.`,
+    followUp: `Does the same risk apply to groupby() itself, not just rank()? Yes -- sort=True is groupby's default and it's usually fine, but parameters like dropna and group_keys have defaults that materially change output shape, and the same discipline applies: pin anything that controls tie-breaking, sort order, or NaN handling explicitly wherever the exact behavior actually matters for a feature's reproducibility.`,
+  },
 ];
