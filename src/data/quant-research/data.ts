@@ -4779,4 +4779,43 @@ print(numeric.tolist())
     trap: `Using str.replace to strip "(" and ")" and then casting straight to float. The parentheses vanish, the string becomes a clean positive number, pd.to_numeric succeeds with no error or warning -- and every negative figure in the column is now silently wrong by a factor of -1, with nothing in the dtype or the row count to flag it.`,
     followUp: `What if the same file also uses a trailing "CR"/"DR" suffix convention instead of parentheses on a different column? Same two-step pattern -- detect the sign-indicating suffix first, strip it, then apply the sign -- but you'd want a quick value_counts() on whatever suffixes actually appear before trusting your regex covers all of them, since a vendor file can mix conventions across columns without warning.`,
   },
+  {
+    id: "qr-data-20261225-merge-ordered-sparse-series",
+    module: "data",
+    title: "pd.merge_ordered with fill_method ffill merges two sparse, irregularly-timestamped series without first reindexing either one to a shared calendar",
+    difficulty: "hard",
+    question: `You have two irregularly-sampled series for the same day: a trade tape (timestamp, price) that fires every few seconds, and a quote tape (timestamp, mid) that fires on its own, unrelated schedule, with gaps where nothing updated. You want one combined frame with the latest-known mid attached to every trade timestamp, interleaving both sets of timestamps in order. What pandas call does this in one step, and what does fill_method actually do there?`,
+    thinking: `Think about what reindexing would cost you first: building a shared calendar and reindexing both series onto it means picking a grid resolution, and any resolution finer than the data invents timestamps nothing actually happened at, while any resolution coarser than the data throws information away. What you actually want is to keep every timestamp either series produced, interleaved in sorted order, which is a sorted outer merge on the timestamp column. pd.merge_ordered does exactly that: an outer join by default, sorted by the key, with an optional fill_method that forward-fills NaN gaps created by rows that came from only one side. Set fill_method to ffill and the mid column's gaps at trade-only timestamps are carried forward from the last known quote. Before trusting it, check both series are already sorted by timestamp (merge_ordered assumes that) and recognize that ffill will also happily fill through the start of day before the first quote arrives, producing a misleadingly carried-forward value where really there's just "no quote yet."`,
+    answer: `pd.merge_ordered(trades, quotes, on="timestamp", fill_method="ffill") outer-joins on the timestamp column, keeps every timestamp from both sides in sorted order, and forward-fills the mid column across the gaps created where only the trade tape had a row. It avoids inventing a synthetic time grid the way reindexing to a shared calendar would. The catch: fill_method only fills NaN that already exist after the merge, so a quote outage mid-day silently reads as "last known mid," and any trade before the very first quote still shows NaN since there's nothing to forward-fill from yet.`,
+    python: `import pandas as pd
+
+trades = pd.DataFrame({
+    "timestamp": [1, 3, 4, 7, 9],
+    "price": [100.1, 100.3, 100.2, 100.5, 100.6],
+})
+quotes = pd.DataFrame({
+    "timestamp": [2, 5, 8],
+    "mid": [100.15, 100.25, 100.55],
+})
+
+# outer join on timestamp, sorted, with the mid column carried forward
+# through gaps -- no shared time grid has to be invented first
+combined = pd.merge_ordered(trades, quotes, on="timestamp", fill_method="ffill")
+print(combined)
+#    timestamp  price     mid
+# 0          1  100.1     NaN   <- before first quote, nothing to ffill from
+# 1          2    NaN  100.15
+# 2          3  100.3  100.15
+# 3          4  100.2  100.15
+# 4          5    NaN  100.25
+# 5          7  100.5  100.25
+# 6          8    NaN  100.55
+# 7          9  100.6  100.55
+
+# the trade-only rows now carry the correct "latest known mid" --
+# but row 0's NaN is a real gap, not a bug
+first_valid_mid = combined["mid"].first_valid_index()`,
+    trap: `Assuming fill_method set to ffill means "every trade row now has a mid." Any trade timestamped before the session's first quote still has NaN mid, and if you don't check for that before using the column downstream, your first few rows silently compute price minus NaN rather than erroring.`,
+    followUp: `How would you extend this to three tapes (trades, quotes, and a third feed like order-book depth) that all need to land on the same merged, forward-filled timeline?`,
+  },
 ];

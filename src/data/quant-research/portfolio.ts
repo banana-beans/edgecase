@@ -4712,4 +4712,31 @@ print("names needing a fresher loading before trusting the constraint:", stale_f
     trap: `Treating "the optimizer's constraint output says satisfied" as proof the book's risk is actually controlled. A constraint is only ever enforced against the data it was fed -- if that data is stale relative to a real, recent change in the underlying name, the optimizer's green checkmark is reporting on a book that no longer exists.`,
     followUp: `Would refreshing the risk model more frequently (say, daily instead of monthly) fully solve this? It shrinks the staleness window but doesn't eliminate the structural issue -- any fixed refresh cadence still has a gap between "something material happened" and "the model next updates," so a monitoring layer that reacts to EVENTS (earnings, M&A, a big price move) rather than only a calendar refresh schedule catches cases a faster-but-still-periodic refresh would still miss.`,
   },
+  {
+    id: "qr-portfolio-20261225-partial-rebalance-no-trade-band",
+    module: "portfolio",
+    title: "Partial rebalancing toward target weights, instead of fully closing the gap every period, trades tracking error against transaction costs",
+    difficulty: "core",
+    question: `Your target weights update every day from a fresh signal, but trading all the way to target every single day generates a lot of turnover and cost. Someone suggests only trading a fraction of the way toward target each day -- say, closing 50% of the gap. What is that actually buying you, and what's the failure mode if the fraction is too small?`,
+    thinking: `Frame this as a cost-versus-tracking tradeoff, not a hack. Fully rebalancing to target every period means your realized weights always equal the signal's current target, but if the signal is noisy day to day, you're paying transaction costs to chase noise that partially reverses tomorrow anyway. Partial rebalancing -- trading, say, half the distance to target each period -- smooths your realized weights into something like an exponentially-weighted average of recent targets, which filters out some of that noise and cuts turnover, at the cost of lagging a genuine, persistent change in the signal. The fraction you choose is a dial: closer to 1 tracks the signal tightly but trades a lot; closer to 0 trades little but can drift so far from target that you're no longer really running the strategy the backtest validated. The failure mode at too small a fraction is a book whose realized positions barely resemble the signal that's supposedly driving it -- you've optimized away the cost but also quietly diluted most of the edge.`,
+    answer: `Partial rebalancing trades tracking error for turnover: closing only a fraction of the gap each period smooths out noisy, short-lived signal moves (cutting unnecessary turnover and cost) but also lags behind genuine, persistent changes in the target. It behaves like applying an exponential smoother to the target weights before trading. Pick too small a fraction and the realized portfolio drifts so far from target that it no longer reflects the signal the backtest was built on -- you've cut costs but diluted the edge along with the noise.`,
+    python: `import pandas as pd
+
+target_weights = pd.Series([0.10, -0.05, 0.08, 0.02, -0.10])   # today's fresh signal targets
+current_weights = pd.Series([0.06, -0.08, 0.05, 0.03, -0.04])  # yesterday's realized book
+
+partial_rebalance_fraction = 0.5   # close half the gap each period
+
+# trade only partway toward target -- a smoothed exponential-average
+# response to the signal, not a full jump to today's target
+gap = target_weights - current_weights
+new_weights = current_weights + partial_rebalance_fraction * gap
+
+turnover_full = gap.abs().sum()                                   # what full rebalancing would trade
+turnover_partial = (partial_rebalance_fraction * gap).abs().sum()  # what this actually trades
+
+tracking_gap = (target_weights - new_weights).abs().sum()  # distance still left to target`,
+    trap: `Picking the rebalance fraction by minimizing backtested cost alone. A fraction that looks great on a cost-only objective can be so small that the realized portfolio's correlation to the actual signal collapses -- always check realized-vs-target tracking error alongside turnover, not cost in isolation.`,
+    followUp: `How would you make the rebalance fraction itself adaptive -- trading more aggressively when the gap is large and persistent, and less when it's small and noisy?`,
+  },
 ];

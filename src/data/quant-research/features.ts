@@ -4831,4 +4831,35 @@ print(df)
     trap: `Assuming "the default has always worked in testing" means the default is safe to leave unstated in production code. A default that happens to match your expectation today is still an implicit dependency on the library's current behavior, and the failure mode -- silent numeric drift with no error, on an upgrade that touches nothing in your own code -- is exactly the kind of bug that's nearly impossible to trace back to its cause after the fact.`,
     followUp: `Does the same risk apply to groupby() itself, not just rank()? Yes -- sort=True is groupby's default and it's usually fine, but parameters like dropna and group_keys have defaults that materially change output shape, and the same discipline applies: pin anything that controls tie-breaking, sort order, or NaN handling explicitly wherever the exact behavior actually matters for a feature's reproducibility.`,
   },
+  {
+    id: "qr-features-20261225-12-1-momentum-skip-month",
+    module: "features",
+    title: "Constructing 12-1 momentum: why the standard momentum feature skips the most recent month instead of using the full trailing 12 months",
+    difficulty: "core",
+    question: `You're building a momentum feature as a 12-month trailing return for each stock, ranked cross-sectionally. A teammate tells you the textbook version actually skips the most recent month -- it's the return from 12 months ago to 1 month ago, not to today. Why would you deliberately throw away the most recent, presumably most relevant, month of data?`,
+    thinking: `The thing you're trying to capture with momentum is medium-term trend continuation, and the most recent month has a different, contaminating statistical property: short-term reversal. Stocks that just had a strong one-month return tend to partially mean-revert over the next month, which is close to the opposite effect from momentum. If you compute a full 12-month trailing return including the most recent month, you're summing a genuine trend-continuation signal together with a reversal signal that points the other way, and the two partially cancel out, muddying what should be a cleaner signal. Skipping the most recent month isolates the part of the return history where momentum dominates and reversal hasn't kicked in yet. There's also a practical data concern: the most recent month's return can still be settling from a data or timing lag (late prints, corporate actions not yet adjusted), so excluding it is doubly protective.`,
+    answer: `The most recent month carries short-term reversal, which is close to the opposite effect of momentum, so blending it into a 12-month trailing return partially cancels the signal you're trying to measure. Skipping it -- computing the return from 12 months ago to 1 month ago -- isolates the horizon where trend-continuation actually dominates. It's a documented empirical regularity (the "12-1" convention), not an arbitrary choice, and it also sidesteps any late-settling data in the most recent month.`,
+    python: `import pandas as pd
+import numpy as np
+
+# monthly close prices, one column per stock, DatetimeIndex at month-end
+rng = pd.date_range("2024-01-31", periods=15, freq="ME")
+prices = pd.DataFrame(
+    {"AAPL": np.linspace(150, 180, 15), "MSFT": np.linspace(300, 290, 15)},
+    index=rng,
+)
+
+# naive full 12-month trailing return -- includes the most recent month,
+# which carries short-term reversal that fights the momentum signal
+naive_12m = prices.pct_change(12)
+
+# 12-1 momentum: shift by 1 month BEFORE taking the 12-month return,
+# so the window is [t-12, t-1], deliberately excluding month t itself
+lagged = prices.shift(1)
+momentum_12_1 = lagged.pct_change(11)   # 11 periods on the already-shifted series == months t-12 to t-1
+
+latest_rank = momentum_12_1.iloc[-1].rank(ascending=False)   # cross-sectional rank`,
+    trap: `Computing pct_change(12) and calling it "12-month momentum" without checking that it actually spans exactly 13 price points (t-12 through t), then being surprised the signal's forward-return correlation is weaker than the published 12-1 literature -- the missing skip-month step is the whole point of the convention.`,
+    followUp: `If your data is daily rather than monthly, how do you translate "skip the most recent month" into a lag expressed in trading days, and does the skip window need to change for a less liquid universe?`,
+  },
 ];

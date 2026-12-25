@@ -4536,4 +4536,31 @@ print(time_to_expiry_years(now, expiry, close))  # small positive fraction, neve
     trap: `Wrapping the division in a try/except ZeroDivisionError and falling back to some small epsilon like 1e-6 trading days. That silently manufactures an arbitrary, unexamined number that then flows into a Black-Scholes-style vol calc -- the right fix is changing what unit you're measuring in for same-day expiry, not disguising a real zero with a fake near-zero.`,
     followUp: `How would you handle a contract that expires intraday but NOT at the close -- say a 0DTE SPX option settling off an AM print? The "remaining session" denominator isn't 6.5 hours from now to the regular close anymore; it has to be hours from now to the contract's own actual settlement cutoff, which for AM-settled index options can be the opening print, not the close at all.`,
   },
+  {
+    id: "qr-calendars-20261225-multi-exchange-intersection",
+    module: "calendars",
+    title: "Combining NYSE and LSE trading calendars for a global book: the shared trading day set is the INTERSECTION of both calendars, not the union",
+    difficulty: "core",
+    question: `You're building a backtest for a strategy that trades both US and UK equities together, rebalancing once a day. You take the NYSE calendar's trading days, take the LSE calendar's trading days, and union them so you don't miss a day either market was open. What's wrong with that, and what should you use instead?`,
+    thinking: `Ask what a "trading day" means for a book that holds positions on both markets simultaneously: it's a day you can observe and act on BOTH legs, not a day either leg happened to be open. If you union the two calendars, you get days where, say, NYSE is open but LSE is closed for a UK bank holiday -- on that day you have a fresh US close but a stale UK close, and if your rebalance logic treats both as "today's price" it's silently mixing a real update with a leftover from the prior session. The fix is to intersect the two calendars: keep only days both exchanges were open, which shrinks your trading-day count but guarantees every row has two genuinely fresh closes. Separately, days each market was open but the other wasn't still need to be handled -- usually by holding positions unchanged and marking-to-market with the last valid price, explicitly, rather than silently rolling them into the backtest's active day count.`,
+    answer: `Use the intersection of the two calendars for the days you actually rebalance on, not the union. A union includes days one exchange is closed, which means one leg's "close" is stale from the prior session even though it looks like a fresh row -- that corrupts same-day cross-asset signals and P&L attribution. Days in the union but not the intersection should still exist in the data for mark-to-market purposes, just flagged separately from genuine two-sided trading days.`,
+    python: `import pandas as pd
+import pandas_market_calendars as mcal
+
+nyse_days = mcal.get_calendar("NYSE").valid_days(start_date="2026-05-01", end_date="2026-05-31")
+lse_days = mcal.get_calendar("LSE").valid_days(start_date="2026-05-01", end_date="2026-05-31")
+
+nyse_days = nyse_days.tz_localize(None)
+lse_days = lse_days.tz_localize(None)
+
+# the days you can REBALANCE both legs on -- both markets had a fresh close
+rebalance_days = nyse_days.intersection(lse_days)
+
+# UK's early May bank holiday: NYSE open, LSE closed -- in the union but
+# correctly excluded from the rebalance set
+union_only = nyse_days.union(lse_days).difference(rebalance_days)
+print(len(rebalance_days), len(union_only))`,
+    trap: `Unioning calendars "to be safe" because it feels like it loses less data. It actually introduces silent staleness instead of an honest gap -- a stale price that looks fresh is worse than a day you correctly skip, because nothing downstream flags it.`,
+    followUp: `How would this generalize to a basket of five exchanges across different continents, where no two might share every holiday?`,
+  },
 ];

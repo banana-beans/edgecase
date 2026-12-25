@@ -4750,4 +4750,37 @@ print(bars[["date", "venue"]])
     trap: `Treating "the price and volume series look clean across the migration date" as proof the data is fine. Continuity checks only catch changes IN the series; a venue migration changes the process that GENERATES the series while leaving every individual number perfectly plausible, so a clean-looking history is exactly what you'd expect whether or not this bug is present.`,
     followUp: `What about a stock that's dual-listed and the "primary" listing designation itself flips back and forth over time (common for some ADRs and cross-listed names)? You can't resolve it with one static effective_date at all -- you need a genuine time-varying venue history, same shape as a corporate-action log, maintained with its own point-in-time discipline.`,
   },
+  {
+    id: "qr-cleaning-20261225-dropna-vs-fillna-policy",
+    module: "cleaning",
+    title: "dropna() versus fillna() as a default missing-data policy for a daily price panel -- why picking one without thinking introduces its own bias",
+    difficulty: "warmup",
+    question: `You load a panel of daily closing prices for 500 stocks and some cells are missing -- a halted stock, a late listing, a vendor gap. Your teammate says "just dropna() it." Someone else says "just forward-fill it." What actually changes about your dataset under each choice, and why does it matter?`,
+    thinking: `Treat this as two different silent decisions, not one neutral cleanup step. dropna() on a wide panel, applied row-wise, removes any DATE where even one stock is missing -- on a 500-stock panel that can delete most of your history, since some single name is almost always missing something on any given day. Applied column-wise it instead removes entire STOCKS that ever had a gap, which quietly shrinks your universe and can introduce survivorship bias if the stocks it drops are disproportionately ones that later delisted. fillna with forward-fill avoids deleting rows or columns, but a forward-filled price is not a real observation -- it's "last known price," and if that gap was a multi-day halt, your feature engineering might compute a zero-return day that's actually an unobserved gap pretending to be "nothing happened." The right default is to decide, explicitly and separately, what a gap MEANS for your use case (halt, late listing, vendor error) before choosing dropna, ffill, or an explicit "unavailable" flag.`,
+    answer: `dropna() on a panel either deletes every date with any missing name (row-wise) or deletes every name with any missing date (column-wise, which can survivorship-bias your universe). fillna/ffill keeps the shape but manufactures fake "no change" observations on days nothing was actually observed. Neither is a safe default; the right move is to classify why the value is missing first -- halt, late listing, true vendor error -- and apply a different, explicit policy to each case rather than one blanket call.`,
+    python: `import pandas as pd
+import numpy as np
+
+prices = pd.DataFrame({
+    "AAPL": [150.0, 151.0, np.nan, 153.0],
+    "MSFT": [300.0, np.nan, 302.0, 303.0],
+})
+
+# row-wise dropna: ANY missing name on a date removes that whole date --
+# on a 500-name panel this can wipe out most rows
+all_present_days = prices.dropna(how="any")
+
+# column-wise dropna: removes any STOCK that was ever missing a value --
+# if dropped names skew toward later delistings, this is survivorship bias
+clean_cols = prices.dropna(axis=1, how="any")
+
+# forward-fill keeps the shape but manufactures a fake zero-return day --
+# a halted stock's ffill'd price looks like "no price move" to a naive
+# return calc, when really nothing was observable that day
+filled = prices.ffill()
+
+# better: keep the gap explicit and let downstream code decide
+is_observed = prices.notna()`,
+    trap: `Forward-filling before computing returns, so a multi-day halt shows up as a string of exact-zero daily returns instead of missing data -- a volatility or momentum feature built on that silently treats "unobserved" as "unchanged," which are very different things.`,
+  },
 ];

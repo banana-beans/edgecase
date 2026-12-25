@@ -4899,4 +4899,32 @@ print(achieved_power(n=170, target_ic=0.02))  # likely well under 0.30`,
     trap: `Treating "not statistically significant" as equivalent to "statistically confirmed to be zero." Those are different claims -- the first just means the test couldn't distinguish your result from zero at the chosen threshold, which can happen either because the true effect is zero OR because the test didn't have enough data to see a real, smaller effect; only a power calculation tells you which situation you're actually in.`,
     followUp: `Suppose you run the power calculation and find you had 85% power to detect the IC magnitude you cared about, and still got p=0.22 -- does that change your answer? Yes, substantially -- high achieved power turns a non-significant result into real evidence against an effect of that size existing, rather than just an inconclusive shrug, which is exactly why reporting achieved power alongside the p-value (not instead of it) is the complete picture.`,
   },
+  {
+    id: "qr-stats-20261225-ic-vs-hit-rate",
+    module: "stats",
+    title: "IC and hit rate are two different ways to grade a signal's quality -- why a signal can have a strong IC but a hit rate barely above 50%",
+    difficulty: "warmup",
+    question: `You've built a signal and you want one number to summarize "is this any good." You compute the information coefficient (the correlation between the signal and forward returns) and get 0.08, which your team considers solid. Then you check hit rate -- the fraction of days the signal's sign matched the sign of the forward return -- and get 51%, barely above a coin flip. Are these two numbers contradicting each other?`,
+    thinking: `Separate what each statistic is actually sensitive to. IC is a correlation, so it rewards the signal for getting the MAGNITUDE of large moves roughly right, even if it's wrong about direction on plenty of small, noisy days -- a handful of days where the signal strongly predicted a big correct move can dominate a correlation coefficient. Hit rate only cares about the SIGN, treating a day where the signal barely missed on a near-zero return exactly the same as a day it was wildly wrong on a huge move. With daily stock returns, most days are small and noisy near zero, so sign agreement on those days is close to a coin flip no matter how good your signal is at the tails -- that's exactly where an IC of 0.08 (which is actually a strong, usable number in cross-sectional equity research) can coexist with a hit rate of 51%. The two statistics are not contradicting each other; they're answering different questions, and for a continuous signal evaluated against continuous returns, IC is almost always the more informative one.`,
+    answer: `They're not contradictory -- they measure different things. IC is a correlation, so it rewards getting the magnitude right on the days that matter most (often the big, less noisy moves), while hit rate collapses everything to a sign and is dominated by the vast majority of near-zero, noise-driven days where even a good signal is close to a coin flip. An IC of 0.08 is a genuinely strong cross-sectional signal in practice; a hit rate near 51% on daily stock returns is normal even for a good signal, because most days' true signal-to-noise ratio is low.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(0)
+n = 2000
+
+# true signal has modest but real predictive power
+signal = rng.normal(size=n)
+noise = rng.normal(size=n) * 3   # noise dominates most days
+forward_return = 0.15 * signal + noise
+
+ic = np.corrcoef(signal, forward_return)[0, 1]
+hit_rate = (np.sign(signal) == np.sign(forward_return)).mean()
+
+print("IC:", round(ic, 3))
+print("hit rate:", round(hit_rate, 3))
+# IC comes out solidly positive while hit rate sits only slightly
+# above 0.50 -- both numbers are correctly describing the same signal,
+# they're just sensitive to different parts of the distribution`,
+    trap: `Dismissing a signal with a strong IC because its hit rate looks unimpressive, or vice versa -- reporting only hit rate for a continuous signal because it sounds more intuitive, when it's actually throwing away most of the information IC would capture.`,
+  },
 ];

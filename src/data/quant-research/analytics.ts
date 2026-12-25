@@ -4708,4 +4708,37 @@ print("net-of-everything Sharpe:", round(sharpe_net, 2))`,
     trap: `Estimating the "fully net" Sharpe by subtracting the management and incentive fee percentages off the gross Sharpe as if fees were a simple flat haircut. A high-water-mark-gated incentive fee is path-dependent and asymmetric -- it doesn't apply in loss months and claws nothing back for past losses -- so it reshapes the whole return distribution, and the only correct way to get the net Sharpe is simulating or computing the actual net return series month by month, not adjusting the headline number algebraically.`,
     followUp: `How does a hurdle rate (the fund only takes an incentive fee on returns above some threshold, like T-bill yield) change this further? It adds another path-dependent branch to the fee logic -- the incentive fee now only bites on profit above BOTH the high-water mark AND the hurdle, whichever is more binding in a given period -- so the net return series has to track three running state variables (NAV, high-water mark, and the hurdle's own compounding) instead of two.`,
   },
+  {
+    id: "qr-analytics-20261225-max-drawdown-definition",
+    module: "analytics",
+    title: "What max drawdown actually measures, and why two strategies with identical Sharpe ratios can have very different max drawdowns",
+    difficulty: "warmup",
+    question: `You're comparing two strategies with nearly identical Sharpe ratios. One has a max drawdown of 8%, the other 35%. Your Sharpe ratio says they're equally good risk-adjusted performers. What is max drawdown capturing that Sharpe doesn't, and why would an allocator care?`,
+    thinking: `Pin down the actual definition first: max drawdown is the largest peak-to-trough decline in cumulative P&L over the whole track record -- take the running maximum of the equity curve, subtract the current value, and report the worst (largest) of those gaps anywhere in history. Sharpe is built from the mean and standard deviation of PERIOD returns, treating every period independently of when it happened relative to others -- it has no notion of a long losing STREAK versus the same total loss spread out as isolated bad days. Two return series can have identical means and standard deviations while one clusters its losses into one brutal consecutive stretch (deep drawdown) and the other scatters them randomly (shallow drawdown), because autocorrelation and the ORDER of returns matters for drawdown but is invisible to a volatility-based statistic. An allocator cares because a deep drawdown is a survival risk, not just a volatility statistic: it's the scenario where investors redeem, a risk desk cuts your capital, or you simply run out of psychological or actual capital to keep running the strategy, regardless of what the long-run Sharpe says it would have recovered to.`,
+    answer: `Max drawdown is the largest peak-to-trough decline in cumulative P&L across the whole history -- it's about the worst continuous losing stretch, not the average variability of returns. Sharpe is built from the mean and standard deviation of period returns and is blind to the ORDER those returns arrive in, so two strategies with identical means and volatilities can have very different drawdowns depending on whether losses cluster together or scatter randomly. Allocators care because a deep drawdown is a survival risk -- redemptions, capital cuts, or a mandate to shut the strategy down -- that a volatility-based statistic alone never captures.`,
+    python: `import numpy as np
+
+rng = np.random.default_rng(1)
+
+# same mean and std, but construct one series where losses cluster
+# into a single long losing streak, and one where returns are i.i.d.
+clustered = np.concatenate([
+    rng.normal(0.002, 0.005, 150),
+    rng.normal(-0.01, 0.005, 40),      # a long, concentrated losing stretch
+    rng.normal(0.002, 0.005, 150),
+])
+scattered = rng.normal(clustered.mean(), clustered.std(), len(clustered))
+
+def max_drawdown(returns: np.ndarray) -> float:
+    equity = (1 + returns).cumprod()
+    running_peak = np.maximum.accumulate(equity)
+    drawdown = equity / running_peak - 1   # negative number, 0 at new highs
+    return drawdown.min()
+
+# nearly identical mean/std (and therefore Sharpe) by construction,
+# but very different worst peak-to-trough decline
+print(clustered.mean(), clustered.std(), max_drawdown(clustered))
+print(scattered.mean(), scattered.std(), max_drawdown(scattered))`,
+    trap: `Assuming Sharpe ratio alone screens out dangerous strategies. A strategy can post a great Sharpe while having a drawdown profile that would have gotten it shut down by any real risk desk long before the long-run average return had a chance to show up.`,
+  },
 ];
