@@ -4818,4 +4818,40 @@ first_valid_mid = combined["mid"].first_valid_index()`,
     trap: `Assuming fill_method set to ffill means "every trade row now has a mid." Any trade timestamped before the session's first quote still has NaN mid, and if you don't check for that before using the column downstream, your first few rows silently compute price minus NaN rather than erroring.`,
     followUp: `How would you extend this to three tapes (trades, quotes, and a third feed like order-book depth) that all need to land on the same merged, forward-filled timeline?`,
   },
+  {
+    id: "qr-data-20261226-combine-first-primary-backup-feed",
+    module: "data",
+    title: "Merging a primary and backup price feed with combine_first -- it's not commutative, and here's why order matters",
+    difficulty: "core",
+    question: `You have two DataFrames of daily closing prices for the same universe: one from your primary vendor (has some missing days) and one from a backup vendor (less reliable, but dense). You want one combined frame that prefers primary wherever it exists, falling back to backup only where primary is NaN. Walk me through doing this in one pandas call, and what breaks if you get the argument order backwards.`,
+    thinking: `Think about what "prefer A, fall back to B" encodes: for every cell, keep A unless A is NaN, in which case take B's value. That's precisely what DataFrame.combine_first does -- primary.combine_first(backup) -- and it additionally unions the index and columns of both frames, so a row or column backup has that primary never saw still shows up in the result. The operation is NOT commutative: primary.combine_first(backup) and backup.combine_first(primary) give different answers everywhere both have differing non-null values, since whichever frame you call it ON wins ties. Before trusting the result, check both frames are aligned on the same index dtype and column labels -- a silent dtype mismatch, like one frame's dates stored as strings, makes combine_first treat every row as non-overlapping and you get a frame that is the union of both with almost nothing actually combined.`,
+    answer: `primary.combine_first(backup) keeps every non-null value from primary and fills gaps from backup, cell by cell, while also unioning both frames' index and columns. It is not commutative -- calling it on backup instead swaps which source wins wherever both have differing non-null values -- so argument order itself encodes the priority rule, and reversing it silently lets the less reliable feed win disagreements.`,
+    python: `import pandas as pd
+import numpy as np
+
+primary = pd.DataFrame(
+    {"AAPL": [100.0, np.nan, 102.0], "MSFT": [50.0, 51.0, np.nan]},
+    index=pd.to_datetime(["2026-01-02", "2026-01-03", "2026-01-04"]),
+)
+backup = pd.DataFrame(
+    {"AAPL": [99.8, 100.5, 102.1], "MSFT": [49.9, 51.2, 52.0]},
+    index=pd.to_datetime(["2026-01-02", "2026-01-03", "2026-01-04"]),
+)
+
+# keep every non-null primary value; fill primary's gaps from backup --
+# this is NOT the same as backup.combine_first(primary), which would
+# instead keep backup's value wherever the two disagree
+combined = primary.combine_first(backup)
+print(combined)
+#              AAPL  MSFT
+# 2026-01-02  100.0  50.0   <- both from primary, no gap
+# 2026-01-03  100.5  51.0   <- AAPL filled from backup, MSFT from primary
+# 2026-01-04  102.0  52.0   <- AAPL from primary, MSFT filled from backup
+
+# sanity check: which cells actually came from backup?
+filled_from_backup = primary.isna() & backup.notna()
+print(filled_from_backup)`,
+    trap: `Assuming fillna(backup_df) and combine_first(backup) are interchangeable. They agree cell-by-cell on overlapping labels, but fillna with a DataFrame only fills where the index and columns already align exactly and never introduces new rows or columns, while combine_first unions them -- so a date backup has that primary's frame doesn't even contain as a row silently disappears under fillna and silently appears under combine_first.`,
+    followUp: `How would you extend this to three ranked feeds -- primary, secondary, tertiary -- instead of two?`,
+  },
 ];

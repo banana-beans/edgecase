@@ -4706,4 +4706,35 @@ print("block-bootstrap 90% CI:", round(ci_low, 2), round(ci_high, 2))
     trap: `Backtesting a market-making strategy's maker-side fills as "free" (just the spread captured, no further cost) because the fill price itself looks favorable compared to the pre-trade mid -- the real cost shows up a few ticks later in the post-fill price drift, which a flat per-trade slippage model never captures at all.`,
     followUp: `How would you estimate the adverse-selection cost empirically from your own fill data, rather than assuming a number?`,
   },
+  {
+    id: "qr-backtest-20261226-nav-denominator-today-vs-yesterday",
+    module: "backtest",
+    title: "Computing each day's portfolio return by dividing today's P&L by TODAY's ending NAV instead of YESTERDAY's -- a denominator bug that understates every return in the series",
+    difficulty: "warmup",
+    question: `Your backtest computes daily portfolio return as todays_pnl / todays_ending_nav, where todays_ending_nav already includes today's P&L (yesterday's NAV plus today's gain or loss). The resulting daily returns look smaller than expected, and compounding them understates total return relative to a hand-check. What's the bug, and what should the denominator be?`,
+    thinking: `A period return is defined relative to the capital base you STARTED the period with, not the capital base you ended it with -- the whole point of a percentage return is how much you gained relative to what you had going in. Dividing by today's ending NAV instead means the denominator already has today's gain baked into it: a $10 gain on a $100 starting NAV should read as a 10% return, but $10 divided by the $110 ending NAV reads as only about 9.1%. That's not a rounding quirk, it's a systematic understatement on every single up day, and an equivalent overstatement in magnitude on down days too, since losses shrink the ending-NAV denominator as well -- and it compounds: build a cumulative return series off these mis-denominated daily figures and the gap from the correct answer grows with the number of periods and the size of the moves, not just drifting randomly. The fix is purely mechanical -- use yesterday's, i.e. period-start, NAV as the denominator -- but the bug is exactly the kind that survives casual inspection because every individual daily number still looks like a plausible return, it's just quietly wrong in a consistent direction.`,
+    answer: `The denominator should be the NAV you started the period WITH, yesterday's ending NAV, not today's ending NAV, which already has today's gain or loss baked in. Dividing by the inflated ending NAV on an up day understates the return -- a $10 gain on $100 should read 10%, not $10/$110, about 9.1% -- and understates it in magnitude on down days too. It's a small, direction-consistent bug on every single period that compounds into a growing error across the whole return series rather than averaging out.`,
+    python: `import pandas as pd
+
+pnl = pd.Series([10.0, -5.0, 8.0, -12.0])
+starting_nav = 100.0
+
+nav = starting_nav + pnl.cumsum()              # today's ending NAV each day
+nav_prev = nav.shift(1).fillna(starting_nav)   # yesterday's (period-start) NAV
+
+# WRONG: denominator already includes today's own P&L
+wrong_returns = pnl / nav
+# RIGHT: denominator is the capital base the period actually started with
+correct_returns = pnl / nav_prev
+
+print("wrong:  ", wrong_returns.round(4).tolist())
+print("correct:", correct_returns.round(4).tolist())
+# day 1: wrong = 10/110 = 0.0909, correct = 10/100 = 0.10 -- not a rounding gap
+
+cum_wrong = (1 + wrong_returns).prod() - 1
+cum_correct = (1 + correct_returns).prod() - 1
+print("cumulative wrong:  ", round(cum_wrong, 4))
+print("cumulative correct:", round(cum_correct, 4))`,
+    trap: `Catching this from a single day's number is hard because 9.1% still "looks like" a plausible return next to 10% -- the bug only becomes obvious once you hand-check one period against the raw P&L and starting capital, or compare a long backtest's cumulative compounded return against an independently-computed total P&L over starting capital.`,
+  },
 ];

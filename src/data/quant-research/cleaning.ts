@@ -4783,4 +4783,42 @@ filled = prices.ffill()
 is_observed = prices.notna()`,
     trap: `Forward-filling before computing returns, so a multi-day halt shows up as a string of exact-zero daily returns instead of missing data -- a volatility or momentum feature built on that silently treats "unobserved" as "unchanged," which are very different things.`,
   },
+  {
+    id: "qr-cleaning-20261226-ticker-symbol-reuse-zombie-company",
+    module: "cleaning",
+    title: "A delisted company's ticker gets reassigned to an unrelated new company years later -- a naive JOIN on ticker splices two different companies into one continuous history",
+    difficulty: "hard",
+    question: `You're building a long history for a ticker, say "XYZ", by joining price and fundamentals tables purely on the ticker string. The resulting series looks continuous -- no obvious gap -- but a colleague flags that the company's business description and sector change abruptly midway through, with no corporate action recorded at that date. What's going on, and how do you prevent it?`,
+    thinking: `Exchanges don't retire ticker symbols permanently -- once company A delists (bankruptcy, acquisition, going private) its ticker eventually becomes available again, and a completely unrelated company B can later list under that SAME symbol. If your database keys everything by ticker string alone with no stable identifier, a join across time silently stitches company B's post-listing history onto company A's pre-delisting history as if it were one continuous entity -- no split, no merger, no corporate action to flag the discontinuity, because as far as the ticker-keyed join is concerned nothing happened. This corrupts anything that looks at a stock's long-run behavior: a momentum or valuation feature computed across the splice compares two unrelated businesses' numbers as if they were one trajectory, and a long-run backtest that holds "XYZ" through the gap earns a return that is actually your exit price in company A relative to your entry price in company B, which is not a return anyone could have realized. The fix is the same identity discipline as every other problem in this module: never key long-run joins on a ticker symbol, which is a mutable label the exchange recycles; key on a permanent instrument identifier (CUSIP, FIGI, or a vendor's own persistent internal ID) that is retired forever with the company and never reassigned, and treat ticker as a point-in-time-varying attribute of that permanent ID, not the join key itself.`,
+    answer: `Exchanges recycle delisted ticker symbols onto unrelated later companies, so a join keyed purely on the ticker string silently splices company B's later history onto company A's earlier one with no corporate-action flag anywhere, since nothing actually happened to either individual company at that date. Any feature or backtest spanning the splice treats two unrelated businesses as one continuous entity. The fix: join on a permanent, never-reassigned instrument identifier (CUSIP, FIGI, or a vendor's persistent internal ID), and store ticker only as a point-in-time attribute of that ID, never as the key itself.`,
+    python: `import pandas as pd
+
+# the trap: keying purely on the recycled ticker string
+prices = pd.DataFrame({
+    "ticker": ["XYZ"] * 4,
+    "date": pd.to_datetime(["2020-01-01", "2020-06-01", "2023-01-01", "2023-06-01"]),
+    "close": [10.0, 2.0, 55.0, 57.0],   # company A delisted near 2020, company B listed 2023
+})
+
+# a (ticker, date) -> permanent_id mapping lets you tell the two
+# companies apart even though they shared the exact same ticker string
+id_map = pd.DataFrame({
+    "ticker": ["XYZ", "XYZ"],
+    "permanent_id": ["ID_A", "ID_B"],
+    "start": pd.to_datetime(["2015-01-01", "2022-09-01"]),
+    "end":   pd.to_datetime(["2020-12-31", "2099-01-01"]),
+})
+
+# join each row to the instrument that actually existed on that date,
+# never to the bare ticker symbol alone
+prices["permanent_id"] = prices["date"].apply(
+    lambda d: id_map.loc[(id_map.start <= d) & (d <= id_map.end), "permanent_id"].iloc[0]
+)
+print(prices)
+# each row now correctly tagged ID_A (pre-delisting) or ID_B (new listing)
+# -- a groupby("permanent_id") instead of groupby("ticker") now treats
+# these as the two separate companies they actually are`,
+    trap: `Trusting that "no gap in the date index" means no discontinuity. Ticker recycling specifically does NOT leave a gap if the new company starts trading shortly after the old one delists -- the date index looks perfectly continuous, which is exactly why this bug survives basic sanity checks that only look for missing dates.`,
+    followUp: `Your vendor's permanent IDs themselves occasionally get a new ID issued after a simple ticker change with no real corporate event -- a vendor data-modeling mistake, not a real discontinuity. How would you detect that mirror-image bug?`,
+  },
 ];

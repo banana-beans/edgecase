@@ -4739,4 +4739,43 @@ tracking_gap = (target_weights - new_weights).abs().sum()  # distance still left
     trap: `Picking the rebalance fraction by minimizing backtested cost alone. A fraction that looks great on a cost-only objective can be so small that the realized portfolio's correlation to the actual signal collapses -- always check realized-vs-target tracking error alongside turnover, not cost in isolation.`,
     followUp: `How would you make the rebalance fraction itself adaptive -- trading more aggressively when the gap is large and persistent, and less when it's small and noisy?`,
   },
+  {
+    id: "qr-portfolio-20261226-rebalancing-premium-equal-weight",
+    module: "portfolio",
+    title: "Periodically rebalancing a portfolio back to equal weight earns a small mechanical return boost over buy-and-hold, even with zero skill in picking the names -- where does it come from?",
+    difficulty: "warmup",
+    question: `You hold two uncorrelated, equally-likely-to-rise-or-fall names, rebalance back to 50/50 at the end of every period, and compare to just buying both once and never touching them again. Over many periods the rebalanced version tends to come out ahead, even though you have no information advantage over either name. What's the mechanism, and is it free money?`,
+    thinking: `Rebalancing to fixed weights means you systematically sell whichever name just went UP, trimming it back to its target weight, and buy whichever name just went DOWN, topping it back up -- buy low, sell high by construction, applied mechanically at every rebalance with zero prediction involved. Over time, for assets that are volatile and not perfectly correlated, this repeated forced mean-reversion captures a bit of each name's own round-trip volatility that a static buy-and-hold position simply lets wash past uncaptured. The size of this rebalancing premium, sometimes called volatility harvesting or the diversification return, grows with each asset's own variance and shrinks as correlation between the assets rises toward one -- with perfectly correlated assets there's no round-trip to capture, since they never diverge enough to trim. It is not free money in the sense of extra expected return on top of each asset's own: it's a convexity effect that trades some of each asset's path-level volatility for return, and it comes with real transaction costs on every rebalance that can swamp the benefit for cheap, highly correlated, or low-volatility pairs.`,
+    answer: `Rebalancing to fixed weights mechanically sells whatever just went up and buys whatever just went down -- buy low, sell high applied automatically with no prediction. Repeated across periods, this captures a bit of each asset's own round-trip volatility that static buy-and-hold leaves uncaptured, a "rebalancing premium" that grows with each asset's volatility and shrinks toward zero as their correlation rises toward one. It isn't free alpha -- it's a convexity effect funded by that volatility, not a skill-based excess return, and real transaction costs on every rebalance can erase it for low-vol or highly-correlated pairs.`,
+    python: `import numpy as np
+
+np.random.seed(1)
+n_periods = 500
+
+# two uncorrelated assets, zero expected return, pure noise --
+# no skill anywhere in this simulation
+ret_a = np.random.normal(0, 0.02, n_periods)
+ret_b = np.random.normal(0, 0.02, n_periods)
+
+# buy-and-hold: start 50/50, let weights drift with returns, never trade
+value_a, value_b = 0.5, 0.5
+buy_and_hold = [1.0]
+for a, b in zip(ret_a, ret_b):
+    value_a *= (1 + a)
+    value_b *= (1 + b)
+    buy_and_hold.append(value_a + value_b)
+
+# fixed-weight rebalanced: snap back to 50/50 of CURRENT total every period
+rebalanced = [1.0]
+total = 1.0
+for a, b in zip(ret_a, ret_b):
+    total *= (1 + 0.5 * a + 0.5 * b)   # half the portfolio earns each return
+    rebalanced.append(total)
+
+print("buy-and-hold final:", round(buy_and_hold[-1], 4))
+print("rebalanced final:  ", round(rebalanced[-1], 4))
+# rebalanced tends to finish slightly ahead -- the mechanical
+# buy-low/sell-high effect, with zero skill anywhere in this setup`,
+    trap: `Concluding this means you should rebalance as frequently as possible to maximize the premium. More frequent rebalancing captures more round-trip volatility in theory, but also pays transaction costs more often -- past some frequency the marginal premium captured is smaller than the marginal cost paid, and the optimal frequency is a real cost-vs-capture tradeoff, not "more is always better."`,
+  },
 ];

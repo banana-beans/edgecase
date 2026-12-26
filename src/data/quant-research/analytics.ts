@@ -4741,4 +4741,40 @@ print(clustered.mean(), clustered.std(), max_drawdown(clustered))
 print(scattered.mean(), scattered.std(), max_drawdown(scattered))`,
     trap: `Assuming Sharpe ratio alone screens out dangerous strategies. A strategy can post a great Sharpe while having a drawdown profile that would have gotten it shut down by any real risk desk long before the long-run average return had a chance to show up.`,
   },
+  {
+    id: "qr-analytics-20261226-correlated-factors-univariate-vs-multivariate-attribution",
+    module: "analytics",
+    title: "Attributing a fund's returns to value and quality factors using two separate univariate regressions double-counts their shared exposure -- a multivariate regression is needed once the factors are themselves correlated",
+    difficulty: "hard",
+    question: `You want to attribute a fund's monthly returns to a value factor and a quality factor. You run two separate univariate regressions -- fund return on value alone, then fund return on quality alone -- and get betas of 0.5 and 0.4 respectively, with each regression's own R-squared reasonably high. Summing the two R-squareds to claim "these two factors explain most of the fund's return" overstates things. Why, and what should you do instead?`,
+    thinking: `The univariate betas each answer "how does fund return move with THIS factor, ignoring everything else" -- and if value and quality happen to be correlated with each other, which in practice they usually are to some degree since both tend to load on similar macro and sector exposures, part of what the value regression calls "value exposure" is really exposure to the SHARED component between the two, and the quality regression's R-squared is picking up that same shared component a second time from the other side. Summing R-squareds from separate univariate regressions therefore double-counts whatever variance the two factors jointly explain, and the overstatement worsens as the factor correlation rises -- in the limit of two perfectly correlated "factors" you'd nonsensically conclude you'd explained twice the actual explainable variance. The fix is one multivariate regression, fund return on both value and quality simultaneously, whose coefficients are now PARTIAL betas: each measures the fund's exposure to that factor controlling for the other, the only way to answer how much of the fund's return is attributable to value specifically, net of its overlap with quality. The multivariate R-squared, not the sum of two univariate ones, is the honest number for how much of the fund's variance both factors jointly explain.`,
+    answer: `Univariate betas and R-squareds each ignore the other factor entirely, so if value and quality are themselves correlated, both separate regressions partly capture the SAME shared component -- summing their R-squareds double-counts that overlap and overstates total explanatory power, worse as the factor correlation rises. The fix is a single multivariate regression of fund return on both factors together: the resulting partial betas measure each factor's exposure net of the other, and the multivariate R-squared, not the sum of two univariate ones, is the honest measure of how much of the fund's variance the factors jointly explain.`,
+    python: `import numpy as np
+import statsmodels.api as sm
+
+rng = np.random.default_rng(0)
+n = 240  # 20 years of monthly data
+
+# value and quality are correlated with each other (both ~0.6 loaded
+# on a shared latent factor), which is what creates the double-count
+shared = rng.normal(0, 1, n)
+value = 0.6 * shared + rng.normal(0, 0.8, n)
+quality = 0.6 * shared + rng.normal(0, 0.8, n)
+fund_return = 0.5 * value + 0.4 * quality + rng.normal(0, 1, n)
+
+# two separate univariate regressions -- each R-squared partly reflects
+# the SAME shared component the other factor is also capturing
+r2_value_only = sm.OLS(fund_return, sm.add_constant(value)).fit().rsquared
+r2_quality_only = sm.OLS(fund_return, sm.add_constant(quality)).fit().rsquared
+print("sum of univariate R2:", round(r2_value_only + r2_quality_only, 3))
+
+# the correct multivariate regression: partial betas net of each other,
+# and ONE honest R-squared for how much both factors jointly explain
+X = sm.add_constant(np.column_stack([value, quality]))
+multi = sm.OLS(fund_return, X).fit()
+print("multivariate R2:       ", round(multi.rsquared, 3))
+print("partial betas (value, quality):", multi.params[1:].round(3))
+# the multivariate R2 comes in well below the naive univariate sum`,
+    trap: `Thinking this is only a reporting cosmetics issue. It changes a real decision: a PM deciding whether to add a quality overlay to an existing value-tilted book needs quality's INCREMENTAL explanatory power net of the overlap already captured by value, which only the multivariate partial beta gives -- the univariate quality beta alone overstates how much new diversification or explanatory power the quality sleeve would actually add.`,
+  },
 ];

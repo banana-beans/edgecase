@@ -4927,4 +4927,46 @@ print("hit rate:", round(hit_rate, 3))
 # they're just sensitive to different parts of the distribution`,
     trap: `Dismissing a signal with a strong IC because its hit rate looks unimpressive, or vice versa -- reporting only hit rate for a continuous signal because it sounds more intuitive, when it's actually throwing away most of the information IC would capture.`,
   },
+  {
+    id: "qr-stats-20261226-sharpe-annualization-autocorrelation-bias",
+    module: "stats",
+    title: "The sqrt(252) Sharpe annualization formula assumes i.i.d. daily returns -- positively autocorrelated returns make the naive annualized Sharpe systematically too HIGH, not just noisier",
+    difficulty: "hard",
+    question: `A strategy's daily Sharpe is 0.10, and you annualize it the standard way: multiply by sqrt(252) to get an annualized Sharpe near 1.6. A colleague points out the daily returns have a first-order autocorrelation of about 0.3 -- not huge, but clearly nonzero. Does the sqrt(252) scaling still give you the right annualized Sharpe? If not, which direction is the naive number biased, and why?`,
+    thinking: `The sqrt(T) annualization rule is not a universal law, it's a consequence of one specific assumption: returns are i.i.d. across days, so the variance of the T-day sum is exactly T times the daily variance, and dividing a T-times-bigger mean by a sqrt(T)-times-bigger standard deviation nets a sqrt(T) scaling on the ratio. The moment returns are positively autocorrelated, that variance identity breaks: the variance of the sum of T autocorrelated returns is T times the daily variance PLUS a positive cross-term from the pairwise covariances, which for positive autocorrelation makes the true T-day variance LARGER than the naive T-times-daily-variance assumes. The sqrt(252) rule implicitly uses the i.i.d. (too-small) variance, so it understates true annual volatility and therefore OVERSTATES the true annualized Sharpe -- the bias runs the dangerous direction, making the strategy look better than it is, not just noisier. Positive autocorrelation is a common, specific symptom in illiquid or infrequently-marked strategies: stale pricing, return smoothing from an appraisal-based NAV, or a signal that trades the same slow-moving edge for several days in a row all inject exactly this kind of serial correlation. The correct fix corrects the variance estimate itself using the autocorrelations before taking the square root, rather than scaling the Sharpe ratio by a flat sqrt(T).`,
+    answer: `No -- sqrt(252) scaling assumes i.i.d. daily returns, under which the T-day variance is exactly T times the daily variance. With positive autocorrelation the true T-day variance is larger than that, since it picks up positive covariance cross-terms between days, so the naive annualization understates true volatility and therefore OVERSTATES the annualized Sharpe -- a directional bias, not just extra noise, and it runs in the flattering direction. The fix corrects the variance estimate itself using the estimated autocorrelations before annualizing, rather than applying a flat sqrt(T) to the ratio.`,
+    python: `import numpy as np
+
+def naive_annualized_sharpe(daily_returns, periods=252):
+    mu = daily_returns.mean()
+    sigma = daily_returns.std(ddof=1)
+    return (mu / sigma) * np.sqrt(periods)
+
+def autocorr_adjusted_annualized_sharpe(daily_returns, periods=252, max_lag=5):
+    mu = daily_returns.mean()
+    var_daily = daily_returns.var(ddof=1)
+
+    # variance of the T-day sum under autocorrelation picks up positive
+    # cross-terms from each lag's autocorrelation -- the correction the
+    # naive sqrt(T) rule skips entirely
+    adj = 1.0
+    for lag in range(1, max_lag + 1):
+        rho = np.corrcoef(daily_returns[:-lag], daily_returns[lag:])[0, 1]
+        adj += 2 * (1 - lag / periods) * rho
+
+    var_annual = var_daily * periods * adj
+    return (mu * periods) / np.sqrt(var_annual)
+
+np.random.seed(0)
+# simulate positively autocorrelated daily returns (AR(1), rho ~ 0.3)
+eps = np.random.normal(0, 0.01, 1000)
+rets = np.zeros(1000)
+for t in range(1, 1000):
+    rets[t] = 0.3 * rets[t - 1] + eps[t]
+
+print("naive:   ", round(naive_annualized_sharpe(rets), 2))
+print("adjusted:", round(autocorr_adjusted_annualized_sharpe(rets), 2))
+# adjusted comes out lower -- the naive number overstated it`,
+    trap: `Reaching for a block bootstrap or Newey-West purely as a standard-error fix, as elsewhere in this module, without realizing autocorrelation also biases the POINT ESTIMATE of the annualized Sharpe itself, not just its confidence interval -- a wider but still-centered-on-the-wrong-number interval doesn't fix a biased center.`,
+  },
 ];

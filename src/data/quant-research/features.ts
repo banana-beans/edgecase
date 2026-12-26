@@ -4862,4 +4862,38 @@ latest_rank = momentum_12_1.iloc[-1].rank(ascending=False)   # cross-sectional r
     trap: `Computing pct_change(12) and calling it "12-month momentum" without checking that it actually spans exactly 13 price points (t-12 through t), then being surprised the signal's forward-return correlation is weaker than the published 12-1 literature -- the missing skip-month step is the whole point of the convention.`,
     followUp: `If your data is daily rather than monthly, how do you translate "skip the most recent month" into a lag expressed in trading days, and does the skip window need to change for a less liquid universe?`,
   },
+  {
+    id: "qr-features-20261226-groupby-transform-sector-demean",
+    module: "features",
+    title: "Sector-neutralizing a feature with groupby('sector').transform('mean') -- why transform, not apply, and what happens when a sector has only one or two names",
+    difficulty: "core",
+    question: `You want to sector-neutralize a valuation feature: for every stock, subtract that stock's sector's cross-sectional mean on that day, so the result reflects relative value WITHIN sector rather than absolute level across sectors, which mostly just reflects which sectors happen to be cheap or expensive that day. How do you compute this efficiently in pandas, and what breaks for a thinly-populated sector?`,
+    thinking: `The shape you need is "same shape as the input, one value per row" -- which is exactly what .transform gives you, as opposed to .apply or .agg which collapse each group down to a single summary row. groupby(['date','sector'])['feature'].transform('mean') broadcasts each group's mean back out to every row in that group, aligned on the original index, so you can subtract it from the original column directly with no separate merge step. Reach for apply only when the per-group computation isn't a simple reduction transform already knows -- transform is also meaningfully faster since it skips the overhead of a full split-apply-combine round trip through an arbitrary Python callable. The real landmine is sector size: a sector with exactly one name that day has a sector mean trivially equal to itself, so its demeaned value is always exactly zero, regardless of how extreme its raw feature value actually was -- not missing data, not an error, just a mathematically guaranteed zero that silently erases a real outlier's signal. A sector with two names has almost as degenerate a problem, just less exactly. Before trusting sector-neutral output, check the per-group count alongside the mean, and either exclude or flag tiny sectors rather than letting them pass through as spuriously neutral-looking zeros.`,
+    answer: `groupby(['date','sector'])['feature'].transform('mean') returns one value per ORIGINAL row, each group's mean broadcast back to every member, unlike apply or agg which collapse to one row per group -- so you can subtract it from the feature column in place with no merge. transform is also faster since it skips the general apply machinery for a computation it already knows how to vectorize. The trap: a sector with only one name that day has sector mean equal to itself, so its demeaned value is mechanically zero no matter how extreme the raw value was -- check group sizes with transform('size') and flag or drop thinly-populated sectors instead of trusting a silently-perfect zero.`,
+    python: `import pandas as pd
+import numpy as np
+
+df = pd.DataFrame({
+    "date": ["2026-03-02"] * 6,
+    "sector": ["Tech", "Tech", "Tech", "Energy", "Energy", "Utilities"],
+    "feature": [1.2, 0.8, 1.5, -0.4, 0.1, 3.0],   # Utilities has only ONE name
+})
+
+# transform broadcasts each group's mean back to every row in that
+# group, same length as df -- no separate merge needed
+sector_mean = df.groupby(["date", "sector"])["feature"].transform("mean")
+df["demeaned"] = df["feature"] - sector_mean
+
+# always carry group size alongside -- it's the only signal that a
+# demeaned value of exactly 0.0 might be structurally meaningless
+df["sector_n"] = df.groupby(["date", "sector"])["feature"].transform("size")
+print(df)
+# the Utilities row demeans to exactly 0.0 -- not "neutral", just n=1
+
+# a defensible policy: null out demeaned values from sectors below a
+# minimum population instead of trusting the mechanically perfect zero
+df.loc[df["sector_n"] < 3, "demeaned"] = np.nan`,
+    trap: `Using .apply(lambda g: g - g.mean()) instead of transform. It gives the same numeric answer but is dramatically slower at universe scale -- a Python-level group loop instead of a vectorized broadcast -- and it's easy to accidentally return a differently-indexed object from the lambda that silently misaligns on concat.`,
+    followUp: `How would you generalize this from a sector mean to a sector-and-market-cap-decile double sort, so stocks are only compared against peers that are both the same sector AND a similar size?`,
+  },
 ];

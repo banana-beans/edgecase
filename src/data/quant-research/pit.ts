@@ -4793,4 +4793,33 @@ print(by_sequence["exchange_seq"].tolist())  # [101, 102, 103, 104] -- correct
     trap: `Treating "added to index" as a single point-in-time fact. Vendors differ on which date they store under that name, and using the wrong one either understates the effect (anchoring to the effective date when studying anticipation) or introduces lookahead (anchoring to a date that was back-filled after the announcement actually happened).`,
     followUp: `S&P's index committee sometimes announces changes with a five-trading-day lead time, but other index providers announce same-day as effective. How would you design your event-study code so it handles both conventions without a different code path per index provider?`,
   },
+  {
+    id: "qr-pit-20261226-altdata-backfilled-history-methodology-drift",
+    module: "pit",
+    title: "An alternative-data vendor's 'history' for a feed that only started live collection last year is backfilled using TODAY's methodology -- using it before the vendor's actual coverage start date is a point-in-time violation even though every row has a plausible-looking date",
+    difficulty: "core",
+    question: `A satellite-imagery vendor sells you a foot-traffic signal for retail names going back to 2015, but you learn their actual sensor network and live data collection only started in 2024 -- everything before that is a vendor-side backfill using current image archives and today's counting model. Is it safe to backtest a strategy on this signal across the full 2015-2026 history? What's the PIT concern, specifically?`,
+    thinking: `Every other PIT lesson in this module is about WHEN a value was knowable; this one is about whether the value could have existed AT ALL in that form. A backfilled history isn't just late the way a restated earnings number is late -- it's a different measurement process entirely, run with a counting methodology, image resolution, and calibration all frozen at TODAY's vendor state and projected backward, rather than whatever, if anything, would have actually been measurable with 2015-era imagery and 2015-era modeling. That means the backfilled portion is systematically cleaner and more consistent than any version that could have existed live -- no coverage gaps from 2015-era satellite passes, no methodology version changes the live feed would have gone through as the vendor improved its model over years. A backtest over the full 2015-2026 window implicitly assumes the data has the SAME statistical properties throughout, but the pre-2024 portion is cleaner-than-reality by construction, which tends to inflate IC and Sharpe beyond anything a live desk could have actually captured, since no live desk had this clean a signal before 2024. The honest test restricts performance claims to the live-collection window, or treats the backfilled period as a separately-labeled, lower-confidence research sample rather than pooling it with genuinely live data.`,
+    answer: `The backfill isn't merely late like a restated number -- it's a structurally different, cleaner measurement process, today's sensors and counting model projected onto old imagery, than anything that could have existed live before 2024. Pooling it with genuine live data assumes uniform data quality across the whole window when the pre-2024 portion is artificially clean by construction, which inflates backtested IC and Sharpe beyond what any live desk could have actually captured. The fix: validate performance claims only on the genuine live-collection window, and treat the backfilled portion as a separate, lower-confidence research sample rather than silently blending it into one continuous history.`,
+    python: `import pandas as pd
+import numpy as np
+
+df = pd.DataFrame({
+    "date": pd.date_range("2015-01-01", periods=10, freq="YS"),
+    "foot_traffic_signal": np.random.randn(10),
+})
+
+LIVE_COLLECTION_START = pd.Timestamp("2024-01-01")
+
+# flag which rows are genuinely live vs vendor-backfilled -- never
+# treat them as one statistically uniform sample
+df["is_backfilled"] = df["date"] < LIVE_COLLECTION_START
+
+# report performance metrics separately for each regime instead of
+# pooling, so a backfill-driven IC boost can't hide inside the headline number
+for is_backfilled, group in df.groupby("is_backfilled"):
+    label = "backfilled (pre-2024)" if is_backfilled else "live"
+    print(label, "n=", len(group), "mean signal=", group["foot_traffic_signal"].mean())`,
+    trap: `Assuming this concern only applies to exotic alt data. Plenty of "traditional" vendor histories have the same property on a smaller scale -- an analytics vendor that changes its index-membership methodology, or a pricing vendor that improves its intraday reconstruction algorithm, and then reruns it across all of history rather than only going forward.`,
+  },
 ];

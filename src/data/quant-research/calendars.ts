@@ -4563,4 +4563,34 @@ print(len(rebalance_days), len(union_only))`,
     trap: `Unioning calendars "to be safe" because it feels like it loses less data. It actually introduces silent staleness instead of an honest gap -- a stale price that looks fresh is worse than a day you correctly skip, because nothing downstream flags it.`,
     followUp: `How would this generalize to a basket of five exchanges across different continents, where no two might share every holiday?`,
   },
+  {
+    id: "qr-calendars-20261226-custombusinessday-us-holidays",
+    module: "calendars",
+    title: "pd.date_range with freq='B' silently includes US market holidays like Thanksgiving as trading days -- why you need CustomBusinessDay instead",
+    difficulty: "warmup",
+    question: `You build a daily trading calendar with pd.date_range(start, end, freq="B") to get "business days." Your backtest then shows a trade on Thanksgiving Day and on Christmas Day, both of which the NYSE is actually closed. What's wrong with freq="B", and what should you use instead?`,
+    thinking: `"B" (business day) in pandas means literally Monday through Friday -- a pure weekday filter with no notion of holidays at all. The NYSE is closed on a short, fixed list of US holidays (New Year's, MLK Day, Presidents' Day, Good Friday, Memorial Day, Juneteenth, July 4th, Labor Day, Thanksgiving, Christmas) plus occasional one-off closures, none of which "B" knows about. You need pandas' CustomBusinessDay with an explicit holiday calendar -- pandas' own USFederalHolidayCalendar is a reasonable starting point, though it's not exchange-exact, since Good Friday isn't a federal holiday but IS an NYSE closure, so even that built-in calendar needs patching for equities work. A dedicated market-calendar library that already encodes NYSE's real schedule, including half-days, is the more robust fix. The deeper habit: never assume a generic date utility matches your specific market's actual calendar -- check the asset class and exchange explicitly.`,
+    answer: `freq="B" only filters to Monday through Friday; it has no concept of holidays at all, so it happily includes Thanksgiving, Christmas, and every other NYSE closure as a "trading day." Use pd.offsets.CustomBusinessDay with an explicit holiday calendar, or better, a dedicated market-calendar library that encodes the exchange's actual holiday and half-day schedule -- pandas' own USFederalHolidayCalendar is a reasonable start but isn't exchange-exact, since it's missing Good Friday, which NYSE observes but isn't a federal holiday.`,
+    python: `import pandas as pd
+from pandas.tseries.holiday import USFederalHolidayCalendar
+from pandas.tseries.offsets import CustomBusinessDay
+
+# freq="B" is just "weekday" -- it knows nothing about holidays
+naive_days = pd.date_range("2026-11-23", "2026-11-27", freq="B")
+print(naive_days)
+# includes 2026-11-26, Thanksgiving Day -- NYSE is closed, this is wrong
+
+# CustomBusinessDay plus a holiday calendar actually skips it
+us_holidays = USFederalHolidayCalendar()
+nyse_ish = CustomBusinessDay(calendar=us_holidays)
+calendar_days = pd.date_range("2026-11-23", "2026-11-27", freq=nyse_ish)
+print(calendar_days)
+# 2026-11-26 is correctly excluded
+
+# still not exchange-exact: Good Friday isn't a federal holiday but
+# NYSE is closed for it -- a real backtest should add exchange-specific
+# closures on top, or use a library that already encodes NYSE's calendar`,
+    trap: `Assuming pandas' built-in USFederalHolidayCalendar is a complete, exchange-accurate trading calendar. It's a reasonable approximation for equities but misses exchange-specific closures like Good Friday, and it's the wrong reference entirely for calendars like bonds or futures that trade through some federal holidays equities don't.`,
+    followUp: `How would you handle a day the exchange is open but closes early -- a half-day, like the day after Thanksgiving?`,
+  },
 ];
